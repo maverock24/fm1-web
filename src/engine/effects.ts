@@ -1,0 +1,348 @@
+// Six post-mix effects for fm1-web, applied in a fixed order:
+// filter -> reverb -> delay -> distortion -> chorus -> phaser.
+// Pure TypeScript: no Web Audio, no DOM, no Math.random. Mono in, mono out.
+//
+// Parameter ranges follow the FM-1 Effect Chn CC table (research.md Q3):
+// - filter: LP/BP/HP biquad, cutoff 0..107, Q 0..10
+// - reverb: room/hall/plate, decay 0..100, mix 0..100, comb + allpass network
+// - delay: decay 0..100 feedback, rate 0..100, mix 0..100
+// - distortion: gain 0..100 drive, tone 0..100 one-pole lowpass, level 0..100
+// - chorus: freq 0..100, depth 0..100, mix 0..100, two modulated delay voices
+// - phaser: freq 0..100, depth 0..100, mix 0..100, four modulated allpasses
+//
+// Mappings chosen here:
+// - filter cutoff 0..107 -> 100 Hz..20 kHz log:
+//     hz = 100 * 200^(cutoff / 107)
+// - delay rate 0..100 -> 20 ms..1 s log:
+//     frames = round(0.02 * 50^(rate / 100) * sampleRate)
+// - chorus/phaser LFO freq 0..100 -> 0.05 Hz..8 Hz log:
+//     hz = 0.05 * 160^(freq / 100)
+// - distortion: drive = 1 + 9 * gain/100, tone cutoff = 200 * 100^(tone/100) Hz
+// Every effect has an on switch; a bypassed effect passes samples through
+// unchanged.
+
+import type {
+  ChorusEffect,
+  DelayEffect,
+  DistortionEffect,
+  EffectsPatch,
+  FilterEffect,
+  PhaserEffect,
+  ReverbEffect,
+  ReverbType,
+} from './types.ts';
+
+/** Lowest filter cutoff in Hz (cutoff 0). */
+export const FILTER_CUTOFF_MIN_HZ = 100;
+/** Highest filter cutoff in Hz (cutoff 107). */
+export const FILTER_CUTOFF_MAX_HZ = 20000;
+/** Shortest delay time in seconds (rate 0). */
+export const DELAY_MIN_SECONDS = 0.02;
+/** Longest delay time in seconds (rate 100). */
+export const DELAY_MAX_SECONDS = 1;
+/** Chorus/phaser LFO rate at freq 0 in Hz. */
+export const LFO_RATE_MIN_HZ = 0.05;
+/** Chorus/phaser LFO rate at freq 100 in Hz. */
+export const LFO_RATE_MAX_HZ = 8;
+
+const REVERB_COMBS: Record<ReverbType, readonly number[]> = {
+  room: [1116, 1188, 1277, 1356],
+  hall: [1557, 1617, 1491, 1422],
+  plate: [557, 613, 673, 743],
+};
+
+const REVERB_ALLPASS: Record<ReverbType, readonly number[]> = {
+  room: [556, 441],
+  hall: [225, 556],
+  plate: [211, 223],
+};
+
+function clampValue(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+function sanitizeSampleRate(sampleRate: number): number {
+  if (!Number.isFinite(sampleRate) || sampleRate <= 0) return 44100;
+  return sampleRate;
+}
+
+/** Filter cutoff 0..107 mapped logarithmically from 100 Hz to 20 kHz. */
+export function filterCutoffHz(cutoff: number): number {
+  const c = clampValue(cutoff, 0, 107);
+  return (
+    FILTER_CUTOFF_MIN_HZ *
+    Math.pow(FILTER_CUTOFF_MAX_HZ / FILTER_CUTOFF_MIN_HZ, c / 107)
+  );
+}
+
+/** Delay rate 0..100 mapped logarithmically to 20 ms..1 s, in whole frames. */
+export function delayTimeSamples(rate: number, sampleRate: number): number {
+  const r = clampValue(rate, 0, 100);
+  const sr = sanitizeSampleRate(sampleRate);
+  const seconds =
+    DELAY_MIN_SECONDS *
+    Math.pow(DELAY_MAX_SECONDS / DELAY_MIN_SECONDS, r / 100);
+  return Math.max(1, Math.round(seconds * sr));
+}
+
+function modRateHz(freq: number): number {
+  const f = clampValue(freq, 0, 100);
+  return LFO_RATE_MIN_HZ * Math.pow(LFO_RATE_MAX_HZ / LFO_RATE_MIN_HZ, f / 100);
+}
+
+function combDelays(type: ReverbType): readonly number[] {
+  if (type === 'hall') return REVERB_COMBS.hall;
+  if (type === 'plate') return REVERB_COMBS.plate;
+  return REVERB_COMBS.room;
+}
+
+function allpassDelays(type: ReverbType): readonly number[] {
+  if (type === 'hall') return REVERB_ALLPASS.hall;
+  if (type === 'plate') return REVERB_ALLPASS.plate;
+  return REVERB_ALLPASS.room;
+}
+
+function scaleDelays(base: readonly number[], sr: number): number[] {
+  const lengths: number[] = [];
+  for (const d of base) {
+    lengths.push(Math.max(1, Math.round((d * sr) / 44100)));
+  }
+  return lengths;
+}
+
+/** RBJ biquad lowpass / bandpass / highpass, processed in place. */
+function applyFilter(buffer: Float32Array, fx: FilterEffect, sr: number): void {
+  const cutoff = clampValue(fx.cutoff, 0, 107);
+  const f0 = Math.min(filterCutoffHz(cutoff), sr * 0.45);
+  const q = Math.max(0.5, clampValue(fx.q, 0, 10));
+  const w0 = (2 * Math.PI * f0) / sr;
+  const cosW = Math.cos(w0);
+  const sinW = Math.sin(w0);
+  const alpha = sinW / (2 * q);
+
+  let b0: number;
+  let b1: number;
+  let b2: number;
+  if (fx.type === 'hp') {
+    b0 = (1 + cosW) / 2;
+    b1 = -(1 + cosW);
+    b2 = b0;
+  } else if (fx.type === 'bp') {
+    b0 = alpha;
+    b1 = 0;
+    b2 = -alpha;
+  } else {
+    b0 = (1 - cosW) / 2;
+    b1 = 1 - cosW;
+    b2 = b0;
+  }
+  const a0 = 1 + alpha;
+  const a1 = (-2 * cosW) / a0;
+  const a2 = (1 - alpha) / a0;
+  b0 /= a0;
+  b1 /= a0;
+  b2 /= a0;
+
+  let z1 = 0;
+  let z2 = 0;
+  for (let i = 0; i < buffer.length; i++) {
+    const x = buffer[i];
+    const y = b0 * x + z1;
+    z1 = b1 * x - a1 * y + z2;
+    z2 = b2 * x - a2 * y;
+    if (Number.isFinite(y)) {
+      buffer[i] = y;
+    } else {
+      buffer[i] = 0;
+      z1 = 0;
+      z2 = 0;
+    }
+  }
+}
+
+/** Schroeder reverb: four parallel feedback combs then two series allpasses. */
+function applyReverb(buffer: Float32Array, fx: ReverbEffect, sr: number): void {
+  const feedback = (clampValue(fx.decay, 0, 100) / 100) * 0.92;
+  const mix = clampValue(fx.mix, 0, 100) / 100;
+  const combLens = scaleDelays(combDelays(fx.type), sr);
+  const apLens = scaleDelays(allpassDelays(fx.type), sr);
+  const combBufs = combLens.map((len) => new Float64Array(len));
+  const combIdx = combLens.map(() => 0);
+  const apBufs = apLens.map((len) => new Float64Array(len));
+  const apIdx = apLens.map(() => 0);
+  const nComb = combLens.length;
+  const nAp = apLens.length;
+  const apG = 0.5;
+
+  for (let i = 0; i < buffer.length; i++) {
+    const x = buffer[i];
+    let sum = 0;
+    for (let k = 0; k < nComb; k++) {
+      const line = combBufs[k];
+      const idx = combIdx[k];
+      const delayed = line[idx];
+      line[idx] = x + feedback * delayed;
+      combIdx[k] = (idx + 1) % combLens[k];
+      sum += delayed;
+    }
+    let y = sum / nComb;
+    for (let k = 0; k < nAp; k++) {
+      const line = apBufs[k];
+      const idx = apIdx[k];
+      const delayed = line[idx];
+      const v = y + apG * delayed;
+      line[idx] = v;
+      apIdx[k] = (idx + 1) % apLens[k];
+      y = delayed - apG * v;
+    }
+    buffer[i] = x * (1 - mix) + y * mix;
+  }
+}
+
+/** Feedback delay line: decay sets feedback, rate sets the delay time. */
+function applyDelay(buffer: Float32Array, fx: DelayEffect, sr: number): void {
+  const feedback = (clampValue(fx.decay, 0, 100) / 100) * 0.95;
+  const mix = clampValue(fx.mix, 0, 100) / 100;
+  const delay = delayTimeSamples(fx.rate, sr);
+  const len = delay + 2;
+  const line = new Float64Array(len);
+  let write = 0;
+
+  for (let i = 0; i < buffer.length; i++) {
+    const x = buffer[i];
+    const read = (write - delay + len) % len;
+    const delayed = line[read];
+    line[write] = x + feedback * delayed;
+    write = (write + 1) % len;
+    buffer[i] = x * (1 - mix) + delayed * mix;
+  }
+}
+
+/** Tanh waveshaper with a one-pole tone lowpass and an output level. */
+function applyDistortion(
+  buffer: Float32Array,
+  fx: DistortionEffect,
+  sr: number,
+): void {
+  const gain = clampValue(fx.gain, 0, 100) / 100;
+  const drive = 1 + 9 * gain;
+  const tone = clampValue(fx.tone, 0, 100) / 100;
+  const cutoff = Math.min(200 * Math.pow(100, tone), sr * 0.45);
+  const coeff = Math.min(1, 1 - Math.exp((-2 * Math.PI * cutoff) / sr));
+  const level = clampValue(fx.level, 0, 100) / 100;
+  let lp = 0;
+
+  for (let i = 0; i < buffer.length; i++) {
+    const shaped = Math.tanh(drive * buffer[i]);
+    lp += coeff * (shaped - lp);
+    buffer[i] = lp * level;
+  }
+}
+
+/** Linear-interpolated read at a fractional delay behind the write head. */
+function readDelay(
+  line: Float64Array,
+  write: number,
+  delay: number,
+  len: number,
+): number {
+  const pos = write - delay;
+  const base = Math.floor(pos);
+  const frac = pos - base;
+  const i0 = ((base % len) + len) % len;
+  const i1 = (i0 + 1) % len;
+  return line[i0] * (1 - frac) + line[i1] * frac;
+}
+
+/** Two-voice chorus: two LFO-modulated delay taps mixed with the dry signal. */
+function applyChorus(buffer: Float32Array, fx: ChorusEffect, sr: number): void {
+  const rateHz = modRateHz(fx.freq);
+  const depthMs = (clampValue(fx.depth, 0, 100) / 100) * 8;
+  const mix = clampValue(fx.mix, 0, 100) / 100;
+  const base1Ms = 12;
+  const base2Ms = 17;
+  const framesPerMs = sr / 1000;
+  const len = Math.ceil((base2Ms + depthMs) * framesPerMs) + 3;
+  const line = new Float64Array(len);
+  const phaseInc = (2 * Math.PI * rateHz) / sr;
+  let write = 0;
+  let phase = 0;
+
+  for (let i = 0; i < buffer.length; i++) {
+    const x = buffer[i];
+    line[write] = x;
+    const mod1 = 0.5 + 0.5 * Math.sin(phase);
+    const mod2 = 0.5 + 0.5 * Math.sin(phase + Math.PI / 2);
+    const d1 = (base1Ms + depthMs * mod1) * framesPerMs;
+    const d2 = (base2Ms + depthMs * mod2) * framesPerMs;
+    const wet =
+      0.5 *
+      (readDelay(line, write, d1, len) + readDelay(line, write, d2, len));
+    buffer[i] = x * (1 - mix) + wet * mix;
+    write = (write + 1) % len;
+    phase += phaseInc;
+    if (phase >= 2 * Math.PI) phase -= 2 * Math.PI;
+  }
+}
+
+/** Four first-order allpass stages with one shared LFO-swept cutoff. */
+function applyPhaser(buffer: Float32Array, fx: PhaserEffect, sr: number): void {
+  const rateHz = modRateHz(fx.freq);
+  const depth = clampValue(fx.depth, 0, 100) / 100;
+  const mix = clampValue(fx.mix, 0, 100) / 100;
+  const stageIn = new Float64Array(4);
+  const stageOut = new Float64Array(4);
+  const phaseInc = (2 * Math.PI * rateHz) / sr;
+  const fMin = 200;
+  const fMax = 4000;
+  const ratio = fMax / fMin;
+  let phase = 0;
+
+  for (let i = 0; i < buffer.length; i++) {
+    const x = buffer[i];
+    const sweep = 0.5 + 0.5 * depth * Math.sin(phase);
+    const fc = Math.min(fMin * Math.pow(ratio, sweep), sr * 0.45);
+    const t = Math.tan((Math.PI * fc) / sr);
+    const g = (1 - t) / (1 + t);
+    let y = x;
+    for (let k = 0; k < 4; k++) {
+      const out = g * y + stageIn[k] - g * stageOut[k];
+      stageIn[k] = y;
+      stageOut[k] = out;
+      y = out;
+    }
+    buffer[i] = x * (1 - mix) + y * mix;
+    phase += phaseInc;
+    if (phase >= 2 * Math.PI) phase -= 2 * Math.PI;
+  }
+}
+
+/**
+ * Apply the six effects in the fixed order filter -> reverb -> delay ->
+ * distortion -> chorus -> phaser. Returns a new buffer; the input is not
+ * mutated. Bypassed effects leave every sample unchanged, and non-finite
+ * input samples or parameters are clamped so the output is always finite.
+ */
+export function renderEffects(
+  input: Float32Array,
+  effects: EffectsPatch,
+  sampleRate: number,
+): Float32Array {
+  const frames = input.length;
+  const out = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) {
+    const value = input[i];
+    out[i] = Number.isFinite(value) ? value : 0;
+  }
+  const sr = sanitizeSampleRate(sampleRate);
+
+  if (effects.filter.on) applyFilter(out, effects.filter, sr);
+  if (effects.reverb.on) applyReverb(out, effects.reverb, sr);
+  if (effects.delay.on) applyDelay(out, effects.delay, sr);
+  if (effects.distortion.on) applyDistortion(out, effects.distortion, sr);
+  if (effects.chorus.on) applyChorus(out, effects.chorus, sr);
+  if (effects.phaser.on) applyPhaser(out, effects.phaser, sr);
+
+  return out;
+}
