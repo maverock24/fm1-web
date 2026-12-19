@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Pre-commit hook, enabled per clone with `git config core.hooksPath .githooks`.
+#
+# 1. Refuse a commit that leaves a new source file untracked under src, e2e or scripts.
+# 2. Run the gate (`npm run check`) when the commit stages source.
+# Bypass: `SKIP_GATE=1 git commit ...` or `git commit --no-verify`.
+set -eu
+
+red() { printf '\033[31m%s\033[0m\n' "$1" >&2; }
+
+# 1. New source files on disk that are neither ignored nor staged.
+untracked=$(git ls-files --others --exclude-standard -- \
+  ':(glob)src/**/*.ts' ':(glob)src/**/*.tsx' \
+  ':(glob)e2e/**/*.ts' ':(glob)scripts/**/*.mjs' 2>/dev/null || true)
+
+if [ -n "$untracked" ]; then
+  red "Refusing the commit: new source files are not staged."
+  printf '%s\n' "$untracked" | sed 's/^/  /' >&2
+  red "Stage them, or delete them. A commit that omits its own test looks green here and broken on a clone."
+  exit 1
+fi
+
+# 2. The gate, only for a commit that stages source so docs commits stay fast.
+staged=$(git diff --cached --name-only --diff-filter=ACMR | \
+  grep -E '^src/.*\.(ts|tsx)$|^e2e/.*\.ts$|^scripts/.*\.mjs$' || true)
+[ -n "$staged" ] || exit 0
+
+if [ "${SKIP_GATE:-0}" = "1" ]; then
+  printf 'pre-commit: gate skipped by SKIP_GATE=1\n' >&2
+  exit 0
+fi
+
+printf 'pre-commit: running npm run check\n' >&2
+if ! npm run check; then
+  red "Refusing the commit: npm run check failed."
+  exit 1
+fi
+exit 0
