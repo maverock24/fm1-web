@@ -1,0 +1,192 @@
+// Twelve-voice note allocator for fm1-web: round-robin allocation, a fresh
+// voice on a re-struck note, oldest-voice stealing when full, sustain pedal
+// holding released voices until pedal up. Pure TypeScript: no DOM.
+
+import type { Patch } from './types.ts';
+import { Voice } from './voice.ts';
+
+export const MAX_VOICES = 12;
+
+export type VoiceState = 'held' | 'sustained' | 'releasing';
+
+export interface VoiceSnapshot {
+  /** Slot index 0..11 (voice 1..12). */
+  slot: number;
+  note: number;
+  velocity: number;
+  startFrame: number;
+  state: VoiceState;
+  /** True while the key is still down. */
+  held: boolean;
+  /** True when the key is up but the sustain pedal holds the voice. */
+  sustained: boolean;
+  /** True when the voice is in its note-off release tail. */
+  releasing: boolean;
+}
+
+interface Slot {
+  voice: Voice | null;
+  note: number;
+  velocity: number;
+  startFrame: number;
+  seq: number;
+  state: VoiceState;
+}
+
+function emptySlot(): Slot {
+  return {
+    voice: null,
+    note: 0,
+    velocity: 0,
+    startFrame: 0,
+    seq: 0,
+    state: 'held',
+  };
+}
+
+export class Allocator {
+  private readonly patch: Patch;
+  private readonly sampleRate: number;
+  private readonly slots: Slot[];
+  private cursor = 0;
+  private seq = 0;
+  private sustainDown = false;
+
+  constructor(patch: Patch, sampleRate: number) {
+    this.patch = patch;
+    this.sampleRate = sampleRate;
+    this.slots = [];
+    for (let i = 0; i < MAX_VOICES; i++) this.slots.push(emptySlot());
+  }
+
+  /** Allocate a voice for a note-on, stealing the oldest voice when full. */
+  noteOn(note: number, velocity: number, frame: number): void {
+    let target = -1;
+    for (let i = 0; i < MAX_VOICES; i++) {
+      const idx = (this.cursor + i) % MAX_VOICES;
+      const slot = this.slots[idx];
+      if (slot.voice === null || !slot.voice.active) {
+        target = idx;
+        break;
+      }
+    }
+    if (target === -1) {
+      let oldestSeq = Infinity;
+      target = 0;
+      for (let i = 0; i < MAX_VOICES; i++) {
+        const slot = this.slots[i];
+        if (
+          slot.voice !== null &&
+          slot.voice.active &&
+          slot.seq < oldestSeq
+        ) {
+          oldestSeq = slot.seq;
+          target = i;
+        }
+      }
+    }
+
+    const voice = new Voice(this.patch, note, velocity, this.sampleRate);
+    this.slots[target] = {
+      voice,
+      note,
+      velocity,
+      startFrame: frame,
+      seq: this.seq++,
+      state: 'held',
+    };
+    this.cursor = (target + 1) % MAX_VOICES;
+  }
+
+  /** Release the oldest held voice matching `note` (deferred while sustained). */
+  noteOff(note: number, frame: number): void {
+    void frame;
+    let target = -1;
+    let oldestSeq = Infinity;
+    for (let i = 0; i < MAX_VOICES; i++) {
+      const slot = this.slots[i];
+      if (
+        slot.voice !== null &&
+        slot.voice.active &&
+        slot.note === note &&
+        slot.state === 'held' &&
+        slot.seq < oldestSeq
+      ) {
+        oldestSeq = slot.seq;
+        target = i;
+      }
+    }
+    if (target === -1) return;
+    const slot = this.slots[target];
+    if (this.sustainDown) {
+      slot.state = 'sustained';
+    } else {
+      slot.state = 'releasing';
+      slot.voice?.noteOff();
+    }
+  }
+
+  /** Sustain pedal: non-zero holds released voices, zero releases them all. */
+  sustain(value: number, frame: number): void {
+    void frame;
+    if (value > 0) {
+      this.sustainDown = true;
+      return;
+    }
+    this.sustainDown = false;
+    for (let i = 0; i < MAX_VOICES; i++) {
+      const slot = this.slots[i];
+      if (
+        slot.voice !== null &&
+        slot.voice.active &&
+        slot.state === 'sustained'
+      ) {
+        slot.state = 'releasing';
+        slot.voice.noteOff();
+      }
+    }
+  }
+
+  /** Snapshots of the active voices, ordered by slot; length is voice count. */
+  getVoices(): VoiceSnapshot[] {
+    const out: VoiceSnapshot[] = [];
+    for (let i = 0; i < MAX_VOICES; i++) {
+      const slot = this.slots[i];
+      if (slot.voice === null) continue;
+      if (!slot.voice.active) {
+        this.slots[i] = emptySlot();
+        continue;
+      }
+      out.push({
+        slot: i,
+        note: slot.note,
+        velocity: slot.velocity,
+        startFrame: slot.startFrame,
+        state: slot.state,
+        held: slot.state === 'held',
+        sustained: slot.state === 'sustained',
+        releasing: slot.state === 'releasing',
+      });
+    }
+    return out;
+  }
+
+  /** Render all active voices, summing them into one mono buffer. */
+  render(frames: number): Float32Array {
+    const mixed = new Float32Array(frames);
+    for (let i = 0; i < MAX_VOICES; i++) {
+      const slot = this.slots[i];
+      if (slot.voice === null) continue;
+      if (!slot.voice.active) {
+        this.slots[i] = emptySlot();
+        continue;
+      }
+      const buf = slot.voice.render(frames);
+      for (let n = 0; n < frames; n++) {
+        mixed[n] += buf[n];
+      }
+      if (!slot.voice.active) this.slots[i] = emptySlot();
+    }
+    return mixed;
+  }
+}

@@ -1,0 +1,204 @@
+// Six-operator FM voice for fm1-web: runs the six operators through the two
+// modulator buses of the selected algorithm, sums the carriers into a mono
+// output and exposes per-sample rendering plus note-off release.
+// Pure TypeScript: no Web Audio, no DOM, no Math.random.
+
+import { ALGORITHM_TABLE, carriersOf, feedbackOp } from './algorithms.ts';
+import { Eg } from './eg.ts';
+import { Operator } from './operator.ts';
+import type { Patch } from './types.ts';
+
+const MAX_OPERATORS = 6;
+
+function clampInt(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+/**
+ * Velocity 0..127 scaled by an operator's sensitivity 0..7: sensitivity 0
+ * ignores velocity (always 1), sensitivity 7 scales linearly from 0 to 1.
+ */
+export function velocityScale(velocity: number, velSens: number): number {
+  const v = clampInt(velocity, 0, 127) / 127;
+  const s = clampInt(velSens, 0, 7) / 7;
+  return 1 - s * (1 - v);
+}
+
+/**
+ * Keyboard rate scaling 0..7: notes above C4 (60) run the envelope faster,
+ * notes below run it slower, by semitones away from C4.
+ */
+export function scaledEgRate(rate: number, krs: number, note: number): number {
+  const k = clampInt(krs, 0, 7);
+  const offset = k === 0 ? 0 : Math.round((k * (note - 60)) / 12);
+  return clampInt(rate + offset, 0, 99);
+}
+
+export class Voice {
+  readonly note: number;
+  readonly velocity: number;
+  private readonly row: readonly number[];
+  private readonly carriers: ReadonlySet<number>;
+  private readonly operators: Operator[];
+  private readonly egs: Eg[];
+  private readonly enabled: boolean[];
+  private readonly ampScale: number[];
+  private released = false;
+  private done = false;
+
+  constructor(
+    patch: Patch,
+    note: number,
+    velocity: number,
+    sampleRate: number,
+  ) {
+    this.note = note;
+    this.velocity = velocity;
+    const algo = clampInt(patch.algorithm, 0, 31);
+    this.row = ALGORITHM_TABLE[algo];
+    this.carriers = new Set(carriersOf(algo));
+    const fbOp = feedbackOp(algo);
+    const transposed = note + clampInt(patch.transpose, -24, 24);
+
+    this.operators = [];
+    this.egs = [];
+    this.enabled = [];
+    this.ampScale = [];
+    for (let k = 0; k < MAX_OPERATORS; k++) {
+      const opPatch = patch.operators[k];
+      const op = new Operator(
+        opPatch,
+        sampleRate,
+        k === fbOp ? patch.feedback : 0,
+      );
+      op.setNote(transposed);
+      this.operators.push(op);
+
+      const rates: [number, number, number, number] = [
+        scaledEgRate(opPatch.r1, opPatch.krs, note),
+        scaledEgRate(opPatch.r2, opPatch.krs, note),
+        scaledEgRate(opPatch.r3, opPatch.krs, note),
+        scaledEgRate(opPatch.r4, opPatch.krs, note),
+      ];
+      const levels: [number, number, number, number] = [
+        opPatch.l1,
+        opPatch.l2,
+        opPatch.l3,
+        opPatch.l4,
+      ];
+      const eg = new Eg(rates, levels, sampleRate);
+      eg.noteOn();
+      this.egs.push(eg);
+
+      this.enabled.push(((patch.opEnableMask >> k) & 1) === 1);
+      this.ampScale.push(velocityScale(velocity, opPatch.velSens));
+    }
+  }
+
+  /** Trigger the release stage of every operator envelope. */
+  noteOff(): void {
+    if (this.released) return;
+    this.released = true;
+    for (let k = 0; k < MAX_OPERATORS; k++) {
+      this.egs[k].noteOff();
+    }
+  }
+
+  /** True while any operator envelope is still running or releasing. */
+  get active(): boolean {
+    if (this.done) return false;
+    for (let k = 0; k < MAX_OPERATORS; k++) {
+      if (!this.egs[k].finished) return true;
+    }
+    this.done = true;
+    return false;
+  }
+
+  /**
+   * Emit one mono sample. Operators run in table order (operator 6 first)
+   * through bus 1 and bus 2 with msfa add/overwrite semantics; carriers add
+   * into the output.
+   */
+  nextSample(): number {
+    if (!this.active) return 0;
+
+    let bus1 = 0;
+    let bus2 = 0;
+    let has0 = false;
+    let has1 = false;
+    let has2 = false;
+    let output = 0;
+
+    for (let k = 0; k < MAX_OPERATORS; k++) {
+      const flags = this.row[k];
+      const inbus = (flags >> 4) & 3;
+      const outbus = flags & 3;
+      const writesOutput = this.carriers.has(k) && outbus === 0;
+
+      let has: boolean;
+      if (writesOutput) has = has0;
+      else if (outbus === 1) has = has1;
+      else if (outbus === 2) has = has2;
+      else has = false;
+
+      let add = (flags & 0x04) !== 0;
+      if (!has) add = false;
+
+      let mod = 0;
+      if (inbus === 1 && has1) mod = bus1;
+      else if (inbus === 2 && has2) mod = bus2;
+
+      const egLevel = this.egs[k].nextSample();
+      const level = this.enabled[k] ? egLevel : 0;
+      let sample = 0;
+      if (level > 0) {
+        const raw = this.operators[k].nextSample(mod);
+        sample = raw * level * this.ampScale[k];
+        if (sample === 0) sample = 0;
+      }
+
+      if (level > 0) {
+        if (writesOutput) {
+          if (add) output += sample;
+          else output = sample;
+          has0 = true;
+        } else if (outbus === 1) {
+          if (add) bus1 += sample;
+          else bus1 = sample;
+          has1 = true;
+        } else if (outbus === 2) {
+          if (add) bus2 += sample;
+          else bus2 = sample;
+          has2 = true;
+        }
+      } else if (!add) {
+        if (writesOutput) has0 = false;
+        else if (outbus === 1) has1 = false;
+        else if (outbus === 2) has2 = false;
+      }
+    }
+
+    return output === 0 ? 0 : output;
+  }
+
+  /** Render `frames` samples of this voice into a mono Float32Array. */
+  render(frames: number): Float32Array {
+    const out = new Float32Array(frames);
+    for (let i = 0; i < frames; i++) {
+      out[i] = this.nextSample();
+    }
+    return out;
+  }
+}
+
+/** Render one held note for `frames` samples (no note-off). */
+export function renderVoice(
+  patch: Patch,
+  note: number,
+  velocity: number,
+  sampleRate: number,
+  frames: number,
+): Float32Array {
+  return new Voice(patch, note, velocity, sampleRate).render(frames);
+}
