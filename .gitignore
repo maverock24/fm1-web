@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.netlify
+test-results/
+playwright-report/
+.scratch/*/cost/
+.scratch/ACTIVE
+*.log
+.DS_Store
