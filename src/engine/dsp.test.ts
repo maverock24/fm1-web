@@ -83,6 +83,25 @@ function bytesOf(samples: Float32Array): Uint8Array {
   );
 }
 
+/** Amplitude at one integer DFT bin (same Goertzel math as the peak scan). */
+function binAmplitude(samples: Float32Array, bin: number): number {
+  const n = samples.length;
+  const w = (2 * Math.PI * bin) / n;
+  const cos = Math.cos(w);
+  const sin = Math.sin(w);
+  const coeff = 2 * cos;
+  let s1 = 0;
+  let s2 = 0;
+  for (let i = 0; i < n; i++) {
+    const s0 = samples[i] + coeff * s1 - s2;
+    s2 = s1;
+    s1 = s0;
+  }
+  const real = s1 - s2 * cos;
+  const imag = s2 * sin;
+  return (2 * Math.sqrt(real * real + imag * imag)) / n;
+}
+
 /** Frequency in Hz of the strongest DFT bin between minHz and maxHz. */
 function peakHzInRange(
   samples: Float32Array,
@@ -214,6 +233,72 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
 
     const down = peakWithBend(-12);
     expect(Math.abs(down - 220)).toBeLessThanOrEqual(2 * binWidth);
+  });
+
+  it('scales LFO PMD by the mod wheel (CC1 0 vs 127)', () => {
+    const patch = defaultPatch();
+    patch.lfo = {
+      ...patch.lfo,
+      speed: 50,
+      delay: 0,
+      pmd: 99,
+      amd: 0,
+      waveform: 0,
+    };
+    // 1 s at 48 kHz or 44.1 kHz gives 1 Hz DFT bins; A4 is 440 Hz.
+    const frames = sampleRate;
+    const render = (value: number): Float32Array => {
+      const kernel = new Kernel(
+        sampleRate,
+        patch,
+        silentEffects(),
+        offArp(),
+        restSeq(),
+      );
+      kernel.handleEvent({ type: 'noteOn', frame: 0, note: 69, velocity: 127 });
+      kernel.handleEvent({ type: 'modWheel', frame: 0, value });
+      return renderRange(kernel, 0, frames).left;
+    };
+    const zero = render(0);
+    const full = render(127);
+
+    const carrierHz = peakHzInRange(zero, sampleRate, 300, 600);
+    expect(Math.abs(carrierHz - 440)).toBeLessThanOrEqual(1);
+    const carrierBin = Math.round((carrierHz * frames) / sampleRate);
+
+    const stats = (
+      samples: Float32Array,
+    ): { spreadBins: number; outsideEnergy: number } => {
+      const halfBand = 64;
+      const amps: number[] = [];
+      let peakAmp = 0;
+      for (let bin = carrierBin - halfBand; bin <= carrierBin + halfBand; bin++) {
+        const amp = binAmplitude(samples, bin);
+        amps.push(amp);
+        if (amp > peakAmp) peakAmp = amp;
+      }
+      let spreadBins = 0;
+      let outsideEnergy = 0;
+      for (let i = 0; i < amps.length; i++) {
+        const bin = carrierBin - halfBand + i;
+        const amp = amps[i];
+        if (amp > peakAmp * 0.02) spreadBins += 1;
+        if (Math.abs(bin - carrierBin) > 2) outsideEnergy += amp * amp;
+      }
+      return { spreadBins, outsideEnergy };
+    };
+
+    const zeroStats = stats(zero);
+    const fullStats = stats(full);
+    expect(fullStats.spreadBins).toBeGreaterThan(zeroStats.spreadBins);
+    expect(fullStats.spreadBins).toBeGreaterThan(10);
+    expect(zeroStats.spreadBins).toBeLessThanOrEqual(2);
+    expect(zeroStats.outsideEnergy).toBeLessThan(fullStats.outsideEnergy);
+    expect(zeroStats.outsideEnergy).toBeLessThan(1e-3);
+    expect(fullStats.outsideEnergy).toBeGreaterThan(0.1);
+    expect(fullStats.outsideEnergy).toBeGreaterThan(
+      zeroStats.outsideEnergy * 100,
+    );
   });
 
   it('gives byte-identical Float32Arrays for the same inputs twice', () => {

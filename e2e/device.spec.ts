@@ -241,3 +241,37 @@ test('dragging the ALGORITHM encoder up changes the algorithm number', async ({
   const after = (await algorithm.innerText()).trim();
   expect(Number(after)).toBeGreaterThan(Number(before));
 });
+
+test('dragging the SEQ KNOB2 encoder moves the cursor cell marker', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const lcd = page.locator('.fm1-lcd');
+  await page.locator('[data-control="SEQ"]').click();
+  await expect(lcd).toHaveAttribute('data-page', 'SEQ');
+
+  await expect(lcd.locator('[data-step="1"]')).toHaveAttribute(
+    'data-cursor',
+    'true',
+  );
+  const dial = page.locator('[data-control="KNOB2"]');
+  await expect(dial).toHaveAttribute('aria-label', 'KNOB2');
+  const box = requireBox(await dial.boundingBox(), 'KNOB2 encoder');
+  const cx = box.x + box.width / 2;
+  const cy = box.y + box.height / 2;
+  await page.mouse.move(cx, cy);
+  await page.mouse.down();
+  await page.mouse.move(cx, cy - 24, { steps: 4 });
+  await page.mouse.up();
+
+  await expect(lcd.locator('[data-step="1"]')).toHaveAttribute(
+    'data-cursor',
+    'false',
+  );
+  await expect(lcd.locator('[data-cursor="true"]')).toHaveCount(1);
+  await expect(lcd.locator('[data-step="5"]')).toHaveAttribute(
+    'data-cursor',
+    'true',
+  );
+  await expect(lcd.locator('[data-field="cursor"]')).toHaveText('5');
+});

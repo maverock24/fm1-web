@@ -145,6 +145,14 @@ export interface UserPreset {
   patch: Patch;
 }
 
+/** Sequencer transport and edit cursor. */
+export interface TransportState {
+  playing: boolean;
+  recording: boolean;
+  cursor: number;
+  bank: 0 | 1;
+}
+
 export interface StoreState {
   edit: Patch;
   selectedSlot: number;
@@ -155,6 +163,7 @@ export interface StoreState {
   userPresets: UserPreset[];
   settings: Settings;
   effects: EffectsPatch;
+  transport: TransportState;
 }
 
 /** Partial patch merged over the edit buffer, or an updater function. */
@@ -191,6 +200,14 @@ export type StoreAction =
       velocity: number;
     }
   | { type: 'setSeqBank'; bank: number }
+  | { type: 'play' }
+  | { type: 'stop' }
+  | { type: 'togglePlay' }
+  | { type: 'toggleRecord' }
+  | { type: 'nextStep' }
+  | { type: 'prevStep' }
+  | { type: 'setCursor'; index: number }
+  | { type: 'recordNote'; note: number; velocity: number }
   | { type: 'setSelectedSlot'; slot: number };
 
 function clampInt(value: number, min: number, max: number): number {
@@ -257,6 +274,10 @@ export function defaultSeq(): SeqPatch {
     steps.push({ note: null, velocity: SEQ_REST_VELOCITY });
   }
   return { bank: 0, steps };
+}
+
+export function defaultTransport(): TransportState {
+  return { playing: false, recording: false, cursor: 0, bank: 0 };
 }
 
 /** Silent effects chain: all six effects off, identical to the worklet start. */
@@ -584,6 +605,7 @@ export function createInitialState(): StoreState {
     userPresets: [],
     settings: defaultSettings(),
     effects: defaultEffects(),
+    transport: defaultTransport(),
   };
 }
 
@@ -690,9 +712,12 @@ export function reduce(state: StoreState, action: StoreAction): StoreState {
     }
 
     case 'setSettings': {
+      const settings = clampSettings({ ...state.settings, ...action.value });
+      const bank: 0 | 1 = settings.seq.bank === 0 ? 0 : 1;
       return {
         ...state,
-        settings: clampSettings({ ...state.settings, ...action.value }),
+        settings,
+        transport: { ...state.transport, bank },
       };
     }
 
@@ -732,14 +757,90 @@ export function reduce(state: StoreState, action: StoreAction): StoreState {
     }
 
     case 'setSeqBank': {
+      const bank: 0 | 1 =
+        clampInt(action.bank, SEQ_BANK_MIN, SEQ_BANK_MAX) === 0 ? 0 : 1;
       return {
         ...state,
+        transport: { ...state.transport, bank },
         settings: {
           ...state.settings,
           seq: {
             ...state.settings.seq,
-            bank: clampInt(action.bank, SEQ_BANK_MIN, SEQ_BANK_MAX),
+            bank,
           },
+        },
+      };
+    }
+
+    case 'play': {
+      if (state.transport.playing) return state;
+      return { ...state, transport: { ...state.transport, playing: true } };
+    }
+
+    case 'stop': {
+      if (!state.transport.playing) return state;
+      return { ...state, transport: { ...state.transport, playing: false } };
+    }
+
+    case 'togglePlay': {
+      return {
+        ...state,
+        transport: {
+          ...state.transport,
+          playing: !state.transport.playing,
+        },
+      };
+    }
+
+    case 'toggleRecord': {
+      return {
+        ...state,
+        transport: {
+          ...state.transport,
+          recording: !state.transport.recording,
+        },
+      };
+    }
+
+    case 'nextStep': {
+      return {
+        ...state,
+        transport: {
+          ...state.transport,
+          cursor: (state.transport.cursor + 1) % SEQ_STEPS,
+        },
+      };
+    }
+
+    case 'prevStep': {
+      return {
+        ...state,
+        transport: {
+          ...state.transport,
+          cursor: (state.transport.cursor + SEQ_STEPS - 1) % SEQ_STEPS,
+        },
+      };
+    }
+
+    case 'setCursor': {
+      const cursor = clampInt(action.index, 0, SEQ_STEPS - 1);
+      if (cursor === state.transport.cursor) return state;
+      return { ...state, transport: { ...state.transport, cursor } };
+    }
+
+    case 'recordNote': {
+      const index = state.transport.cursor;
+      const written = reduce(state, {
+        type: 'setSeqStep',
+        index,
+        note: action.note,
+        velocity: action.velocity,
+      });
+      return {
+        ...written,
+        transport: {
+          ...written.transport,
+          cursor: (index + 1) % SEQ_STEPS,
         },
       };
     }

@@ -71,7 +71,12 @@ export default function App() {
     const base = createInitialState();
     if (storage === null) return createStore(base);
     const loaded = loadState(storage);
-    return createStore({ ...base, ...loaded.state });
+    const merged = { ...base, ...loaded.state };
+    const bank: 0 | 1 = merged.settings.seq.bank === 0 ? 0 : 1;
+    return createStore({
+      ...merged,
+      transport: { ...merged.transport, bank },
+    });
   });
   const [engine] = useState<Engine>(() => createEngine());
 
@@ -93,9 +98,6 @@ export default function App() {
   const [lastNote, setLastNote] = useState<number | null>(null);
   const [lastBend, setLastBend] = useState(0);
   const [octave, setOctave] = useState(DEFAULT_KEYBOARD_OCTAVE);
-  const [playing, setPlaying] = useState(false);
-  const playingRef = useRef(false);
-  const [recording, setRecording] = useState(false);
   const [engineStatus, setEngineStatus] = useState<EngineStatus>('idle');
   const [engineError, setEngineError] = useState('');
   const engineRunningRef = useRef(false);
@@ -117,7 +119,7 @@ export default function App() {
         engine.setArp(current.settings.arp);
         engine.setSeq(current.settings.seq);
         engine.send({ type: 'setMaster', level: current.settings.masterLevel });
-        engine.transport(playingRef.current);
+        engine.transport(current.transport.playing);
         for (const [note, velocity] of heldRef.current) {
           engine.noteOn(note, velocity);
         }
@@ -133,6 +135,9 @@ export default function App() {
   const handleNoteOn = useCallback(
     (note: number, velocity: number): void => {
       ensureEngine();
+      if (store.getState().transport.recording) {
+        store.dispatch({ type: 'recordNote', note, velocity });
+      }
       const next = new Map(heldRef.current);
       next.set(note, velocity);
       heldRef.current = next;
@@ -145,7 +150,7 @@ export default function App() {
       }
       engine.noteOn(note, velocity);
     },
-    [engine, ensureEngine],
+    [engine, ensureEngine, store],
   );
 
   // A note released while sustain (CC64) is on stays counted until the pedal
@@ -232,15 +237,8 @@ export default function App() {
 
   const handleTogglePlay = useCallback((): void => {
     ensureEngine();
-    const next = !playingRef.current;
-    playingRef.current = next;
-    setPlaying(next);
-    engine.transport(next);
-  }, [engine, ensureEngine]);
-
-  const handleToggleRecord = useCallback((): void => {
-    setRecording((prev) => !prev);
-  }, []);
+    engine.transport(store.getState().transport.playing);
+  }, [engine, ensureEngine, store]);
 
   useEffect(() => {
     let prev = store.getState();
@@ -333,10 +331,7 @@ export default function App() {
         heldNotes={heldNotes}
         octave={octave}
         onOctaveShift={handleOctaveShift}
-        playing={playing}
-        recording={recording}
         onTogglePlay={handleTogglePlay}
-        onToggleRecord={handleToggleRecord}
       />
       <MidiPanel onMessage={handleMidiMessage} />
       <p className="fm1-hint" data-hint="keyboard">

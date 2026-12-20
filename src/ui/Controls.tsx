@@ -27,8 +27,9 @@
 //             KNOB3 effect channel 1..16, KNOB4 pitch bend range 1..24
 //   ARP       KNOB1 mode (cycles ARP_MODES), KNOB2 octave 1..4,
 //             KNOB3 gate 0..100, KNOB4 tempo 20..600 (step 5)
-//   SEQ       KNOB1 bank 0..1, KNOB2 step 1 note 0..127,
-//             KNOB3 step 1 velocity 1..127, KNOB4 step 2 note 0..127
+//   SEQ       KNOB1 bank 0..1, KNOB2 cursor step 0..15 (wraps),
+//             KNOB3 cursor note (rest at -1, then 0..127),
+//             KNOB4 cursor velocity 1..127
 //   PRESETS   KNOB1 preset slot 0..127 (selects and loads), KNOB2 feedback,
 //             KNOB3 transpose, KNOB4 master level
 
@@ -39,6 +40,7 @@ import type {
   WheelEvent as ReactWheelEvent,
 } from 'react';
 import { ARP_MODES } from '../engine/arp.ts';
+import { SEQ_STEPS } from '../engine/seq.ts';
 import type { OperatorPatch, Patch } from '../engine/types.ts';
 import type { PageId, StoreAction, StoreState } from '../state/store.ts';
 import {
@@ -115,7 +117,7 @@ export const KNOB_MAPPING: Readonly<
   FX: ['filter cutoff', 'reverb mix', 'delay mix', 'distortion gain'],
   GLO: ['master level', 'transpose', 'effect channel', 'pitch bend range'],
   ARP: ['mode', 'octave', 'gate', 'tempo'],
-  SEQ: ['bank', 'step 1 note', 'step 1 velocity', 'step 2 note'],
+  SEQ: ['bank', 'cursor step', 'cursor note', 'cursor velocity'],
   PRESETS: ['preset slot', 'feedback', 'transpose', 'master level'],
 };
 
@@ -421,7 +423,8 @@ function knobAction(
       };
     }
     case 'SEQ': {
-      const steps = state.settings.seq.steps;
+      const cursor = state.transport.cursor;
+      const step = state.settings.seq.steps[cursor];
       if (knob === 0) {
         return {
           type: 'setSeqBank',
@@ -433,35 +436,31 @@ function knobAction(
         };
       }
       if (knob === 1) {
-        const step = steps[0];
-        const currentNote = step.note ?? 60;
         return {
-          type: 'setSeqStep',
-          index: 0,
-          note: clampInt(currentNote + delta, SEQ_NOTE_MIN, SEQ_NOTE_MAX),
-          velocity: step.velocity,
+          type: 'setCursor',
+          index: wrapInt(cursor + delta, 0, SEQ_STEPS - 1),
         };
       }
       if (knob === 2) {
-        const step = steps[0];
+        // The rest sits one below note 0 at the bottom of the range.
+        const current = step.note === null ? SEQ_NOTE_MIN - 1 : step.note;
+        const next = clampInt(current + delta, SEQ_NOTE_MIN - 1, SEQ_NOTE_MAX);
         return {
           type: 'setSeqStep',
-          index: 0,
-          note: step.note,
-          velocity: clampInt(
-            step.velocity + delta,
-            SEQ_VELOCITY_MIN,
-            SEQ_VELOCITY_MAX,
-          ),
+          index: cursor,
+          note: next < SEQ_NOTE_MIN ? null : next,
+          velocity: step.velocity,
         };
       }
-      const step = steps[1];
-      const currentNote = step.note ?? 60;
       return {
         type: 'setSeqStep',
-        index: 1,
-        note: clampInt(currentNote + delta, SEQ_NOTE_MIN, SEQ_NOTE_MAX),
-        velocity: step.velocity,
+        index: cursor,
+        note: step.note,
+        velocity: clampInt(
+          step.velocity + delta,
+          SEQ_VELOCITY_MIN,
+          SEQ_VELOCITY_MAX,
+        ),
       };
     }
     case 'PRESETS': {
@@ -607,21 +606,18 @@ export interface ControlsProps {
   state: StoreState;
   dispatch: (action: StoreAction) => void;
   onOctaveShift: (delta: number) => void;
-  playing?: boolean;
-  recording?: boolean;
+  /** Called after PLAY toggles store transport so App can mirror it to the engine. */
   onTogglePlay?: () => void;
-  onToggleRecord?: () => void;
 }
 
 export function Controls({
   state,
   dispatch,
   onOctaveShift,
-  playing = false,
-  recording = false,
   onTogglePlay,
-  onToggleRecord,
 }: ControlsProps) {
+  const playing = state.transport.playing;
+  const recording = state.transport.recording;
   const stepPage = (delta: number): void => {
     const index = PAGES.indexOf(state.page);
     const nextIndex =
@@ -679,10 +675,11 @@ export function Controls({
         dispatch({ type: 'saveUserPreset' });
         break;
       case 'PLAY':
+        dispatch({ type: 'togglePlay' });
         onTogglePlay?.();
         break;
       case 'REC':
-        onToggleRecord?.();
+        dispatch({ type: 'toggleRecord' });
         break;
     }
   };

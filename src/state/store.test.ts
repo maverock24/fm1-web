@@ -285,6 +285,80 @@ describe('store: settings clamp', () => {
   });
 });
 
+describe('store: sequencer transport', () => {
+  it('flips playing and recording with play, stop, togglePlay and toggleRecord', () => {
+    const store = createStore();
+    expect(store.getState().transport).toEqual({
+      playing: false,
+      recording: false,
+      cursor: 0,
+      bank: 0,
+    });
+
+    store.dispatch({ type: 'togglePlay' });
+    expect(store.getState().transport.playing).toBe(true);
+    store.dispatch({ type: 'togglePlay' });
+    expect(store.getState().transport.playing).toBe(false);
+
+    store.dispatch({ type: 'play' });
+    expect(store.getState().transport.playing).toBe(true);
+    store.dispatch({ type: 'stop' });
+    expect(store.getState().transport.playing).toBe(false);
+
+    store.dispatch({ type: 'toggleRecord' });
+    expect(store.getState().transport.recording).toBe(true);
+    store.dispatch({ type: 'toggleRecord' });
+    expect(store.getState().transport.recording).toBe(false);
+  });
+
+  it('cursor clamps on setCursor and wraps 15 to 0 and 0 to 15', () => {
+    const store = createStore();
+    store.dispatch({ type: 'setCursor', index: 99 });
+    expect(store.getState().transport.cursor).toBe(15);
+    store.dispatch({ type: 'nextStep' });
+    expect(store.getState().transport.cursor).toBe(0);
+    store.dispatch({ type: 'prevStep' });
+    expect(store.getState().transport.cursor).toBe(15);
+    store.dispatch({ type: 'prevStep' });
+    expect(store.getState().transport.cursor).toBe(14);
+    store.dispatch({ type: 'setCursor', index: -3 });
+    expect(store.getState().transport.cursor).toBe(0);
+  });
+
+  it('recordNote writes the cursor step, clamps and advances modulo 16', () => {
+    const store = createStore();
+    store.dispatch({ type: 'setCursor', index: 3 });
+    store.dispatch({ type: 'recordNote', note: 64, velocity: 90 });
+    let state = store.getState();
+    expect(state.settings.seq.steps[3]).toEqual({ note: 64, velocity: 90 });
+    expect(state.transport.cursor).toBe(4);
+
+    store.dispatch({ type: 'setCursor', index: 15 });
+    store.dispatch({ type: 'recordNote', note: 300, velocity: 999 });
+    state = store.getState();
+    expect(state.settings.seq.steps[15]).toEqual({ note: 127, velocity: 127 });
+    expect(state.transport.cursor).toBe(0);
+
+    store.dispatch({ type: 'recordNote', note: -5, velocity: 0 });
+    state = store.getState();
+    expect(state.settings.seq.steps[0]).toEqual({ note: 0, velocity: 1 });
+    expect(state.transport.cursor).toBe(1);
+  });
+
+  it('setSeqBank switches the sequencer and transport banks, clamped to 0..1', () => {
+    const store = createStore();
+    expect(store.getState().transport.bank).toBe(0);
+    store.dispatch({ type: 'setSeqBank', bank: 1 });
+    expect(store.getState().transport.bank).toBe(1);
+    expect(store.getState().settings.seq.bank).toBe(1);
+    store.dispatch({ type: 'setSeqBank', bank: 5 });
+    expect(store.getState().transport.bank).toBe(1);
+    store.dispatch({ type: 'setSeqBank', bank: -1 });
+    expect(store.getState().transport.bank).toBe(0);
+    expect(store.getState().settings.seq.bank).toBe(0);
+  });
+});
+
 describe('store: effects', () => {
   it('createInitialState starts with all six effects off at literal defaults', () => {
     const state = createInitialState();

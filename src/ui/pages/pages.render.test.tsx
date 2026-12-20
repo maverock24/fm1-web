@@ -414,35 +414,44 @@ describe('Lcd SEQ page', () => {
           ),
         },
       },
+      transport: { playing: true, recording: true, cursor: 3, bank: 1 },
     });
     const html = renderToStaticMarkup(<Lcd page="SEQ" state={state} />);
     expect(html).toContain('data-page="SEQ"');
+    expect(html).toContain('data-playing="true"');
+    expect(html).toContain('data-recording="true"');
     const cells = html.split('data-step="').length - 1;
     expect(cells).toBe(SEQ_STEPS);
     // Bank 2 of 2 is the active bank; the switch indicator lists both banks.
     expect(html).toContain('data-field="bank">Bank 2/2<');
     expect(html).toContain('data-bank-switch="1" data-active="false"');
     expect(html).toContain('data-bank-switch="2" data-active="true"');
-    // C4 = 60, C#4 = 61, A4 = 69, A0 = 21; step 2 is a rest.
-    expect(html).toContain('data-step="1" data-note="60" data-cursor="true"');
+    // C4 = 60, C#4 = 61, A4 = 69, A0 = 21; step 2 is a rest. Cursor 3 is
+    // step 4 (A4), so step 1 is not the cursor.
+    expect(html).toContain('data-step="1" data-note="60" data-cursor="false"');
+    expect(html).toContain('data-step="4" data-note="69" data-cursor="true"');
     expect(html).toContain('>C4<');
     expect(html).toContain('data-step="2" data-note="rest"');
     expect(html).toContain('>-<');
     expect(html).toContain('>C#4<');
     expect(html).toContain('>A4<');
     expect(html).toContain('>A0<');
-    expect(html).toContain('data-field="cursor">1<');
-    expect(html).toContain('data-field="play" data-on="false"');
-    expect(html).toContain('data-field="rec" data-on="false"');
-    expect(html).toContain('PLAY OFF');
-    expect(html).toContain('REC OFF');
+    expect(html).toContain('data-field="cursor">4<');
+    expect(html).toContain('data-field="play" data-on="true"');
+    expect(html).toContain('data-field="rec" data-on="true"');
+    expect(html).toContain('PLAY ON');
+    expect(html).toContain('REC ON');
   });
 
   it('shows bank 1 with all rests by default', () => {
     const state = stubState('SEQ');
     const html = renderToStaticMarkup(<Lcd page="SEQ" state={state} />);
+    expect(html).toContain('data-playing="false"');
+    expect(html).toContain('data-recording="false"');
     expect(html).toContain('data-field="bank">Bank 1/2<');
     expect(html).toContain('data-bank-switch="1" data-active="true"');
+    expect(html).toContain('data-step="1" data-note="rest" data-cursor="true"');
+    expect(html).toContain('data-field="cursor">1<');
     expect(html.split('data-note="rest"').length - 1).toBe(SEQ_STEPS);
   });
 });

@@ -129,6 +129,44 @@ describe('renderEffects', () => {
     expect(levels[1]).toBeLessThan(levels[2]);
   });
 
+  it('runs distortion after the filter (chain order filter -> distortion)', () => {
+    // A 200 Hz sine through the LP filter at cutoff 40 (~725 Hz) leaves the
+    // fundamental intact. Distortion after the filter therefore keeps its high
+    // harmonics; distortion first and the same LP filter after removes them.
+    const input = sine(200, 24000, 0.5);
+    const filter = { on: true, type: 'lp' as const, cutoff: 40, q: 0.707 };
+    const distortion = { on: true, gain: 100, tone: 100, level: 100 };
+
+    const forwardFx = allOff();
+    forwardFx.filter = filter;
+    forwardFx.distortion = distortion;
+    const forward = renderEffects(input, forwardFx, SR);
+
+    const distortionOnly = allOff();
+    distortionOnly.distortion = distortion;
+    const filterOnly = allOff();
+    filterOnly.filter = filter;
+    const reversed = renderEffects(
+      renderEffects(input, distortionOnly, SR),
+      filterOnly,
+      SR,
+    );
+
+    const highEnergy = (x: Float32Array): number => {
+      // 5th, 7th, 9th and 11th harmonics of the 200 Hz input.
+      let energy = 0;
+      for (const harmonic of [1000, 1400, 1800, 2200]) {
+        const amp = goertzelAmplitude(x.subarray(6000), harmonic);
+        energy += amp * amp;
+      }
+      return energy;
+    };
+    const forwardHigh = highEnergy(forward);
+    const reversedHigh = highEnergy(reversed);
+    expect(forwardHigh).toBeGreaterThan(0.01);
+    expect(forwardHigh).toBeGreaterThan(reversedHigh * 1.5);
+  });
+
   it('keeps a non-zero reverb tail after the input stops', () => {
     const input = new Float32Array(24000);
     for (let i = 0; i < 200; i++) {

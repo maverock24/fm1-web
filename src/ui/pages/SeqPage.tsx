@@ -44,15 +44,19 @@ const BANK_NUMBERS: readonly number[] = Array.from(
 
 export function SeqPage({ state }: SeqPageProps) {
   const seq = state.settings.seq;
-  const bankNumber = Math.min(SEQ_BANKS, Math.max(1, seq.bank + 1));
+  const transport = state.transport;
+  const bankNumber = Math.min(SEQ_BANKS, Math.max(1, transport.bank + 1));
   const steps = seq.steps.slice(0, SEQ_STEPS);
-  // Transport state is not part of StoreState yet; the cursor sits on step 1
-  // and PLAY / REC render their idle state.
-  const cursor = 0;
-  const playing = false;
-  const recording = false;
+  const cursor = Math.min(SEQ_STEPS - 1, Math.max(0, transport.cursor));
+  const playing = transport.playing;
+  const recording = transport.recording;
   return (
-    <section className="fm1-page fm1-seq" data-page="SEQ">
+    <section
+      className="fm1-page fm1-seq"
+      data-page="SEQ"
+      data-playing={playing ? 'true' : 'false'}
+      data-recording={recording ? 'true' : 'false'}
+    >
       <header className="fm1-page-header">
         <h2 className="fm1-page-title">SEQ</h2>
         <span className="fm1-badge" data-field="bank">

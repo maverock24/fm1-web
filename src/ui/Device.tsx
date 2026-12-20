@@ -18,10 +18,7 @@ export interface DeviceProps {
   /** Laptop keyboard base octave. */
   octave: number;
   onOctaveShift: (delta: number) => void;
-  playing?: boolean;
-  recording?: boolean;
   onTogglePlay?: () => void;
-  onToggleRecord?: () => void;
 }
 
 export function Device({
@@ -34,10 +31,7 @@ export function Device({
   heldNotes,
   octave,
   onOctaveShift,
-  playing,
-  recording,
   onTogglePlay,
-  onToggleRecord,
 }: DeviceProps) {
   return (
     <div className="fm1-device">
@@ -51,10 +45,7 @@ export function Device({
         state={state}
         dispatch={dispatch}
         onOctaveShift={onOctaveShift}
-        playing={playing}
-        recording={recording}
         onTogglePlay={onTogglePlay}
-        onToggleRecord={onToggleRecord}
       />
       <Keys
         onNoteOn={onNoteOn}
