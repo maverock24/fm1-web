@@ -30,6 +30,8 @@ export interface OfflineRender {
 export interface Engine {
   start(): Promise<void>;
   send(message: WorkletMessage): void;
+  /** Flush messages queued before this call, in send order, and stop queuing. */
+  flushPending(): void;
   /** Subscribe to the engine's active-voice count; returns an unsubscribe. */
   onVoices(listener: (count: number) => void): () => void;
   /** Current AudioContext state, or 'none' before the context exists. */
@@ -179,6 +181,8 @@ export function createEngine(): Engine {
   let started: Promise<void> | null = null;
   let loadedModuleUrl: string | null = null;
   let contextState: AudioContextState | 'none' = 'none';
+  let flushed = false;
+  let stateListener: (() => void) | null = null;
   const voiceListeners = new Set<(count: number) => void>();
   const contextStateListeners = new Set<
     (state: AudioContextState | 'none') => void
@@ -192,12 +196,21 @@ export function createEngine(): Engine {
   };
 
   const send = (message: WorkletMessage, transfer?: Transferable[]): void => {
-    if (node === null) {
+    if (node === null || !flushed) {
       if (queued.length >= MAX_QUEUED_MESSAGES) queued.shift();
       queued.push({ message, transfer });
       return;
     }
     postToNode(node, message, transfer);
+  };
+
+  const flushPending = (): void => {
+    if (node === null || flushed) return;
+    flushed = true;
+    for (const item of queued) {
+      postToNode(node, item.message, item.transfer);
+    }
+    queued.length = 0;
   };
 
   const onVoices = (listener: (count: number) => void): (() => void) => {
@@ -222,10 +235,14 @@ export function createEngine(): Engine {
     started = (async () => {
       const audioContext = new AudioContext();
       ctx = audioContext;
+      const onStateChange = (): void => {
+        // Ignore late events from a context that has already been discarded.
+        if (ctx !== audioContext) return;
+        setContextState(contextStateOf(audioContext));
+      };
+      stateListener = onStateChange;
       if (typeof audioContext.addEventListener === 'function') {
-        audioContext.addEventListener('statechange', () => {
-          setContextState(contextStateOf(audioContext));
-        });
+        audioContext.addEventListener('statechange', onStateChange);
       }
       setContextState(contextStateOf(audioContext));
       // Chrome creates the context suspended when the gesture that started it
@@ -255,17 +272,34 @@ export function createEngine(): Engine {
       };
       workletNode.connect(audioContext.destination);
       node = workletNode;
-      // Flush anything queued before the node existed, in send order, before
-      // start() resolves so an early first tap is not lost.
-      for (const item of queued) {
-        postToNode(workletNode, item.message, item.transfer);
-      }
-      queued.length = 0;
+      // Setup messages (patch, effects, kit, samples) are queued after this
+      // and flushed by the caller via flushPending() so an early tap does not
+      // reach the worklet before its patch and samples are loaded.
     })();
     started.catch(() => {
+      const failedContext = ctx;
+      const failedListener = stateListener;
       started = null;
       ctx = null;
       node = null;
+      flushed = false;
+      stateListener = null;
+      loadedModuleUrl = null;
+      queued.length = 0;
+      if (
+        failedContext !== null &&
+        failedListener !== null &&
+        typeof failedContext.removeEventListener === 'function'
+      ) {
+        failedContext.removeEventListener('statechange', failedListener);
+      }
+      if (failedContext !== null && typeof failedContext.close === 'function') {
+        try {
+          void failedContext.close().catch(() => undefined);
+        } catch {
+          // Close can fail if the context never finished starting; ignore.
+        }
+      }
       setContextState('none');
     });
     return started;
@@ -282,6 +316,7 @@ export function createEngine(): Engine {
   return {
     start,
     send,
+    flushPending,
     onVoices,
     getContextState: () => contextState,
     onContextState,

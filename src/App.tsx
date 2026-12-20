@@ -159,6 +159,9 @@ export default function App() {
   const engineStartingRef = useRef(false);
   const engineReadyRef = useRef(false);
   const pendingStartNotesRef = useRef<Map<number, number>>(new Map());
+  const pendingReleasedNotesRef = useRef<{ note: number; velocity: number }[]>(
+    [],
+  );
   const sampleStorePromiseRef = useRef<Promise<SampleStore> | null>(null);
   const loadedSamplesRef = useRef<Set<string>>(new Set());
   const kitSyncRevRef = useRef(0);
@@ -292,12 +295,23 @@ export default function App() {
         engine.setSeq(current.settings.seq);
         engine.send({ type: 'setMaster', level: current.settings.masterLevel });
         engine.transport(current.transport.playing);
-        // Upload kit samples and send setKit before replaying held notes so
-        // a pad pressed as the first gesture plays the right sound.
-        await syncKit();
+        // Upload kit samples and send setKit before flushing the queued setup
+        // messages so a first tap reaches the worklet after patch and samples.
+        try {
+          await syncKit();
+        } finally {
+          engine.flushPending();
+        }
         setEngineStatus('running');
-        // Replay notes still held from the startup gesture now that the patch
-        // and kit are loaded; the engine queue already flushed released notes.
+        // Replay notes pressed or released during startup after the setup
+        // messages and samples have been flushed, so they play the right patch
+        // and kit.
+        const released = pendingReleasedNotesRef.current;
+        pendingReleasedNotesRef.current = [];
+        for (const { note, velocity } of released) {
+          playNote(note, velocity);
+          engine.noteOff(note);
+        }
         for (const [note, velocity] of heldRef.current) {
           playNote(note, velocity);
         }
@@ -309,6 +323,7 @@ export default function App() {
         engineRunningRef.current = false;
         engineReadyRef.current = false;
         pendingStartNotesRef.current.clear();
+        pendingReleasedNotesRef.current = [];
         setEngineStatus('error');
         setEngineError(errorText(err));
       });
@@ -368,8 +383,8 @@ export default function App() {
         setSustainedNotes(new Set(nextSustained));
       }
       if (!engineReadyRef.current) {
-        // Still starting: hold the note for the post-start replay, or flush
-        // it as a queued noteOn/noteOff pair if released first.
+        // Still starting: hold the note for the post-start replay, or record
+        // a quick release to replay after the initial setup is flushed.
         pendingStartNotesRef.current.set(note, velocity);
         return;
       }
@@ -404,13 +419,17 @@ export default function App() {
         setSustainedNotes(new Set(nextSustained));
       }
       if (pendingVelocity !== undefined) {
-        // Released before startup finished: send the noteOn then noteOff so
-        // the engine queue delivers the quick first tap in order.
-        playNote(note, pendingVelocity);
+        // Released before startup finished: replay the pair after setup and
+        // sample loading have been flushed, not before the initial patch.
+        pendingReleasedNotesRef.current.push({
+          note,
+          velocity: pendingVelocity,
+        });
+        return;
       }
       engine.noteOff(note);
     },
-    [engine, playNote],
+    [engine],
   );
 
   const handleSustain = useCallback(
