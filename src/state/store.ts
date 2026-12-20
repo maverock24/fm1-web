@@ -598,6 +598,15 @@ export function reduce(state: StoreState, action: StoreAction): StoreState {
       ) {
         return state;
       }
+      const saved = state.userPresets.find((p) => p.slot === action.slot);
+      if (saved !== undefined) {
+        return {
+          ...state,
+          edit: clonePatch(saved.patch),
+          selectedSlot: action.slot,
+          dirty: false,
+        };
+      }
       const preset = PRESETS[action.slot];
       return {
         ...state,

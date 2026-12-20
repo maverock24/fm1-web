@@ -108,6 +108,48 @@ describe('store: user presets', () => {
     store.dispatch({ type: 'loadUserPreset', slot: 42 });
     expect(store.getState()).toBe(before);
   });
+
+  it('selecting a slot with a saved user preset loads the user patch', () => {
+    const store = createStore();
+    store.dispatch({ type: 'selectPreset', slot: 5 });
+    store.dispatch({
+      type: 'editPatch',
+      value: { name: 'USER 5', feedback: 4 },
+    });
+    store.dispatch({ type: 'saveUserPreset', slot: 5 });
+    store.dispatch({
+      type: 'editPatch',
+      value: { name: 'OTHER', feedback: 1 },
+    });
+    expect(store.getState().dirty).toBe(true);
+
+    store.dispatch({ type: 'selectPreset', slot: 5 });
+    let state = store.getState();
+    expect(state.edit.name).toBe('USER 5');
+    expect(state.edit.feedback).toBe(4);
+    expect(state.selectedSlot).toBe(5);
+    expect(state.dirty).toBe(false);
+
+    // A slot without a user preset still loads the factory patch.
+    store.dispatch({ type: 'selectPreset', slot: 6 });
+    state = store.getState();
+    expect(state.edit.name).toBe(PRESETS[6].name);
+    expect(state.edit.algorithm).toBe(PRESETS[6].algorithm);
+    expect(state.selectedSlot).toBe(6);
+  });
+
+  it('a saved slot falls back to the factory patch when no user preset exists', () => {
+    const store = createStore();
+    store.dispatch({ type: 'selectPreset', slot: 5 });
+    store.dispatch({ type: 'editPatch', value: { name: 'USER 5' } });
+    store.dispatch({ type: 'saveUserPreset', slot: 5 });
+    const cleared = reduce(
+      { ...store.getState(), userPresets: [] },
+      { type: 'selectPreset', slot: 5 },
+    );
+    expect(cleared.edit.name).toBe(PRESETS[5].name);
+    expect(cleared.edit.algorithm).toBe(PRESETS[5].algorithm);
+  });
 });
 
 describe('store: operator selection, algorithm and feedback', () => {

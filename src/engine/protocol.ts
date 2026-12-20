@@ -4,6 +4,19 @@
 
 import type { ArpPatch, EffectsPatch, Patch, SeqPatch } from './types.ts';
 
+/** Handshake request that the worklet answers directly on its port. */
+export interface SyncMessage {
+  type: 'sync';
+  id: number;
+  frame?: number;
+}
+
+/** Handshake reply posted back by the worklet processor. */
+export interface AckMessage {
+  type: 'ack';
+  id: number;
+}
+
 /**
  * Messages the main thread posts to the worklet. `frame` is the absolute
  * sample frame the message is due at; when it is absent the message applies
@@ -20,7 +33,8 @@ export type WorkletMessage =
   | { type: 'pitchBend'; semitones: number; frame?: number }
   | { type: 'modWheel'; value: number; frame?: number }
   | { type: 'transport'; running: boolean; frame?: number }
-  | { type: 'setMaster'; level: number; frame?: number };
+  | { type: 'setMaster'; level: number; frame?: number }
+  | SyncMessage;
 
 /** A protocol message with a required frame deadline. */
 export type ScheduledMessage = WorkletMessage & { frame: number };
@@ -31,6 +45,7 @@ export interface QueuedMessage {
   message: WorkletMessage;
 }
 
+/** Payload types that feed the kernel queue; `sync` is a port handshake. */
 const MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'patch',
   'fx',
@@ -44,6 +59,33 @@ const MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'transport',
   'setMaster',
 ]);
+
+/** True when `raw` is a worklet sync request. */
+export function isSyncMessage(raw: unknown): raw is SyncMessage {
+  if (typeof raw !== 'object' || raw === null) return false;
+  const message = raw as { type?: unknown; id?: unknown };
+  return (
+    message.type === 'sync' &&
+    typeof message.id === 'number' &&
+    Number.isFinite(message.id)
+  );
+}
+
+/** Reply to a sync request, or null when the payload is not a sync message. */
+export function syncReply(raw: unknown): AckMessage | null {
+  return isSyncMessage(raw) ? { type: 'ack', id: raw.id } : null;
+}
+
+/** True when `raw` is an ack posted by the worklet processor. */
+export function isAckMessage(raw: unknown): raw is AckMessage {
+  if (typeof raw !== 'object' || raw === null) return false;
+  const message = raw as { type?: unknown; id?: unknown };
+  return (
+    message.type === 'ack' &&
+    typeof message.id === 'number' &&
+    Number.isFinite(message.id)
+  );
+}
 
 function parseMessage(raw: unknown): WorkletMessage | null {
   if (typeof raw !== 'object' || raw === null) return null;

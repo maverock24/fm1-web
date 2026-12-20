@@ -5,7 +5,7 @@
 
 import { Kernel } from './dsp.ts';
 import { defaultPatch } from './patch.ts';
-import { MessageQueue } from './protocol.ts';
+import { MessageQueue, syncReply } from './protocol.ts';
 import type { QueuedMessage } from './protocol.ts';
 import type { ArpPatch, EffectsPatch, SeqPatch } from './types.ts';
 
@@ -108,6 +108,12 @@ class Fm1Processor extends AudioWorkletProcessor {
       restSeq(),
     );
     this.port.onmessage = (event: MessageEvent) => {
+      // Answer sync requests directly on the port; they never reach the kernel.
+      const reply = syncReply(event.data);
+      if (reply !== null) {
+        this.port.postMessage(reply);
+        return;
+      }
       this.queue.push(event.data, this.frame);
     };
   }

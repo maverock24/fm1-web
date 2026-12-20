@@ -225,9 +225,8 @@ export class Kernel {
       }
       case 'setPatch':
         this.patch = ev.patch;
-        // Allocator holds an immutable patch reference; rebuild it so new
-        // notes use the new voice parameters.
-        this.replaceAllocator();
+        // Update live voices in place so a knob turn never cuts a sounding note.
+        this.allocator.setPatch(ev.patch);
         break;
       case 'setEffects':
         // Rebuild the chain so the new patch starts with clean effect state.
@@ -244,14 +243,6 @@ export class Kernel {
         else this.seq.stop(frame);
         break;
     }
-  }
-
-  private replaceAllocator(): void {
-    this.allocator = new Allocator(this.patch, this.sampleRate);
-    // Channel state survives a patch change: new voices inherit the current
-    // bend and mod wheel scale.
-    this.allocator.setPitchBend(this.pitchBendSemitones);
-    this.allocator.setModWheelScale(this.modWheelScale);
   }
 
   private applySeqPatch(patch: SeqPatch): void {

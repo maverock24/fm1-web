@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { MessageQueue } from './protocol.ts';
+import {
+  MessageQueue,
+  isAckMessage,
+  isSyncMessage,
+  syncReply,
+} from './protocol.ts';
+import type { WorkletMessage } from './protocol.ts';
 
 describe('MessageQueue', () => {
   it('sorts messages by frame', () => {
@@ -86,6 +92,32 @@ describe('MessageQueue', () => {
     expect(due[0].frame).toBe(500);
     expect(due[0].message.type).toBe('noteOff');
     expect(queue.length).toBe(0);
+  });
+
+  it('recognises sync requests, replies with an ack and keeps them out of the kernel queue', () => {
+    const sync = { type: 'sync', id: 7 };
+    expect(isSyncMessage(sync)).toBe(true);
+    expect(isSyncMessage({ type: 'sync' })).toBe(false);
+    expect(isSyncMessage({ type: 'sync', id: Number.NaN })).toBe(false);
+    expect(syncReply(sync)).toEqual({ type: 'ack', id: 7 });
+    expect(syncReply({ type: 'noteOn', note: 60, velocity: 100 })).toBeNull();
+    expect(isAckMessage({ type: 'ack', id: 7 })).toBe(true);
+    expect(isAckMessage({ type: 'ack' })).toBe(false);
+
+    const typed: WorkletMessage = { type: 'sync', id: 9 };
+    expect(isSyncMessage(typed)).toBe(true);
+
+    const queue = new MessageQueue();
+    queue.push(sync, 0);
+    queue.push({ type: 'sync', id: 8, frame: 0 }, 0);
+    expect(queue.length).toBe(0);
+    expect(queue.drain(0, 128)).toEqual([]);
+
+    queue.push({ type: 'noteOn', note: 60, velocity: 100, frame: 0 }, 0);
+    queue.push(sync, 0);
+    const due = queue.drain(0, 128);
+    expect(due).toHaveLength(1);
+    expect(due[0].message.type).toBe('noteOn');
   });
 
   it('treats a missing frame as the given now frame', () => {

@@ -33,6 +33,7 @@ export class Eg {
   private readonly levels: number[];
   private readonly increment: number[];
   private readonly releaseTarget: number;
+  private readonly sampleRate: number;
   private stage = 0;
   private current = 0;
   private target = 0;
@@ -45,11 +46,27 @@ export class Eg {
     sampleRate: number,
     options: EgOptions = {},
   ) {
+    this.sampleRate = sampleRate;
     this.levels = levels.map((l) => clamp99(l) / 99);
     this.increment = rates.map(
       (r) => 1 / (egRateSeconds(r) * sampleRate),
     );
     this.releaseTarget = clamp99(options.releaseTarget ?? 0) / 99;
+  }
+
+  /**
+   * Replace rates and levels without resetting the stage or current level, so
+   * a live voice picks up patch edits mid-envelope.
+   */
+  setConfig(
+    rates: readonly [number, number, number, number],
+    levels: readonly [number, number, number, number],
+  ): void {
+    for (let i = 0; i < 4; i++) {
+      this.levels[i] = clamp99(levels[i]) / 99;
+      this.increment[i] = 1 / (egRateSeconds(rates[i]) * this.sampleRate);
+    }
+    if (this.started) this.prepareStage();
   }
 
   /** True once a note-off release has landed on its target (exact 0 by default). */

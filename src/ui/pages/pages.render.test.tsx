@@ -470,6 +470,26 @@ describe('Lcd PRESETS page', () => {
     expect(html).not.toContain(`>${PRESETS[32].name}<`);
   });
 
+  it('marks a saved user slot and shows the saved confirmation', () => {
+    const base = createInitialState();
+    const patch = { ...base.edit, name: 'MY VOICE', feedback: 3 };
+    const state = stubState('PRESETS', {}, {
+      selectedSlot: 0,
+      userPresets: [{ slot: 0, name: 'MY VOICE', patch }],
+    });
+    const html = renderToStaticMarkup(<Lcd page="PRESETS" state={state} />);
+    expect(html).toContain(
+      'data-slot-index="1" data-selected="true" data-user="true"',
+    );
+    expect(html).toContain('data-marker="user"');
+    expect(html).toContain('>MY VOICE<');
+    expect(html).toContain('data-saved="true"');
+    expect(html).toContain('Saved in slot 1.');
+    expect(html).toContain(
+      'data-slot-index="2" data-selected="false" data-user="false"',
+    );
+  });
+
   it('switches to bank 2 and slot 2 for selectedSlot 33', () => {
     const state = stubState('PRESETS', {}, { selectedSlot: 33 });
     const html = renderToStaticMarkup(<Lcd page="PRESETS" state={state} />);

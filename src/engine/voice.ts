@@ -45,16 +45,17 @@ export function scaledEgRate(rate: number, krs: number, note: number): number {
 export class Voice {
   readonly note: number;
   readonly velocity: number;
-  private readonly row: readonly number[];
-  private readonly carriers: ReadonlySet<number>;
-  private readonly operators: Operator[];
-  private readonly egs: Eg[];
-  private readonly enabled: boolean[];
-  private readonly ampScale: number[];
-  private readonly ratioOps: boolean[];
-  private readonly baseHz: number;
-  private readonly pitchEnv: Eg | null;
-  private readonly lfo: Lfo | null;
+  private readonly sampleRate: number;
+  private row: readonly number[];
+  private carriers: ReadonlySet<number>;
+  private operators: Operator[];
+  private egs: Eg[];
+  private enabled: boolean[];
+  private ampScale: number[];
+  private ratioOps: boolean[];
+  private baseHz: number;
+  private pitchEnv: Eg | null;
+  private lfo: Lfo | null;
   private pitchFactor = 1;
   private pitchBendSemitones = 0;
   private modWheelScale = 1;
@@ -69,34 +70,45 @@ export class Voice {
   ) {
     this.note = note;
     this.velocity = velocity;
-    const algo = clampInt(patch.algorithm, 0, 31);
-    this.row = ALGORITHM_TABLE[algo];
-    this.carriers = new Set(carriersOf(algo));
-    const fbOp = feedbackOp(algo);
-    const transposed = note + clampInt(patch.transpose, -24, 24);
-
-    this.baseHz = midiNoteToHz(transposed);
+    this.sampleRate = sampleRate;
+    this.row = ALGORITHM_TABLE[0];
+    this.carriers = new Set<number>();
+    this.baseHz = midiNoteToHz(note);
     this.operators = [];
     this.egs = [];
     this.enabled = [];
     this.ampScale = [];
     this.ratioOps = [];
+    this.pitchEnv = null;
+    this.lfo = null;
+    this.applyPatch(patch, true);
+  }
+
+  /**
+   * Apply a new patch to this sounding voice in place: routing, operator
+   * config, feedback, transpose, enable mask, EG rates/levels and LFO settings
+   * update while oscillator phase and envelope progress are preserved.
+   */
+  setPatch(patch: Patch): void {
+    this.applyPatch(patch, false);
+  }
+
+  private applyPatch(patch: Patch, initial: boolean): void {
+    const algo = clampInt(patch.algorithm, 0, 31);
+    this.row = ALGORITHM_TABLE[algo];
+    this.carriers = new Set(carriersOf(algo));
+    const fbOp = feedbackOp(algo);
+    const transposed = this.note + clampInt(patch.transpose, -24, 24);
+    this.baseHz = midiNoteToHz(transposed);
+
     for (let k = 0; k < MAX_OPERATORS; k++) {
       const opPatch = patch.operators[k];
-      const op = new Operator(
-        opPatch,
-        sampleRate,
-        k === fbOp ? patch.feedback : 0,
-      );
-      op.setNote(transposed);
-      this.operators.push(op);
-      this.ratioOps.push(opPatch.mode !== 'fixed');
-
+      const feedback = k === fbOp ? patch.feedback : 0;
       const rates: [number, number, number, number] = [
-        scaledEgRate(opPatch.r1, opPatch.krs, note),
-        scaledEgRate(opPatch.r2, opPatch.krs, note),
-        scaledEgRate(opPatch.r3, opPatch.krs, note),
-        scaledEgRate(opPatch.r4, opPatch.krs, note),
+        scaledEgRate(opPatch.r1, opPatch.krs, this.note),
+        scaledEgRate(opPatch.r2, opPatch.krs, this.note),
+        scaledEgRate(opPatch.r3, opPatch.krs, this.note),
+        scaledEgRate(opPatch.r4, opPatch.krs, this.note),
       ];
       const levels: [number, number, number, number] = [
         opPatch.l1,
@@ -104,33 +116,65 @@ export class Voice {
         opPatch.l3,
         opPatch.l4,
       ];
-      const eg = new Eg(rates, levels, sampleRate);
-      eg.noteOn();
-      this.egs.push(eg);
+      const enabled = ((patch.opEnableMask >> k) & 1) === 1;
+      const ampScale = velocityScale(this.velocity, opPatch.velSens);
 
-      this.enabled.push(((patch.opEnableMask >> k) & 1) === 1);
-      this.ampScale.push(velocityScale(velocity, opPatch.velSens));
+      if (initial) {
+        const op = new Operator(opPatch, this.sampleRate, feedback);
+        op.setNote(transposed);
+        this.operators.push(op);
+        this.ratioOps.push(opPatch.mode !== 'fixed');
+        const eg = new Eg(rates, levels, this.sampleRate);
+        eg.noteOn();
+        this.egs.push(eg);
+        this.enabled.push(enabled);
+        this.ampScale.push(ampScale);
+      } else {
+        const op = this.operators[k];
+        op.setConfig(opPatch);
+        op.setFeedback(feedback);
+        op.setNote(transposed);
+        this.ratioOps[k] = opPatch.mode !== 'fixed';
+        this.egs[k].setConfig(rates, levels);
+        this.enabled[k] = enabled;
+        this.ampScale[k] = ampScale;
+      }
     }
+    // Operator baseHz was reset to the unmodulated note above; let the next
+    // sample re-apply the current bend/LFO pitch factor.
+    if (!initial) this.pitchFactor = 1;
 
     const pe = patch.pitchEnv;
     const neutralPitchEnv =
       pe.l1 === 50 && pe.l2 === 50 && pe.l3 === 50 && pe.l4 === 50;
     if (neutralPitchEnv) {
       this.pitchEnv = null;
-    } else {
-      this.pitchEnv = new Eg(
+    } else if (this.pitchEnv === null) {
+      const pitchEnv = new Eg(
         [pe.r1, pe.r2, pe.r3, pe.r4],
         [pe.l1, pe.l2, pe.l3, pe.l4],
-        sampleRate,
+        this.sampleRate,
         { releaseTarget: 50 },
       );
-      this.pitchEnv.noteOn();
+      pitchEnv.noteOn();
+      if (this.released) pitchEnv.noteOff();
+      this.pitchEnv = pitchEnv;
+    } else {
+      this.pitchEnv.setConfig(
+        [pe.r1, pe.r2, pe.r3, pe.r4],
+        [pe.l1, pe.l2, pe.l3, pe.l4],
+      );
     }
 
     const lfoPatch = patch.lfo;
     if (lfoPatch.pmd > 0 || lfoPatch.amd > 0) {
-      this.lfo = new Lfo(lfoPatch, sampleRate);
-      this.lfo.noteOn();
+      if (this.lfo === null) {
+        const lfo = new Lfo(lfoPatch, this.sampleRate);
+        lfo.noteOn();
+        this.lfo = lfo;
+      } else {
+        this.lfo.setConfig(lfoPatch);
+      }
     } else {
       this.lfo = null;
     }

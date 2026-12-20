@@ -1,6 +1,7 @@
 // PRESETS page of the LCD: the bank (1..4) and slot of the selected preset,
 // the 32 clean-room preset names of the current bank with the selected one
-// highlighted, and the SAVE hint. English labels only.
+// highlighted, a user marker on saved slots, and the SAVE hint or saved
+// confirmation. English labels only.
 
 import { BANKS, SLOTS_PER_BANK } from '../../engine/presets/index.ts';
 import type { StoreState } from '../../state/store.ts';
@@ -22,6 +23,10 @@ export function PresetsPage({ state }: PresetsPageProps) {
   const bankNumber = bankIndex + 1;
   const slotNumber = (slot % SLOTS_PER_BANK) + 1;
   const bankPresets = BANKS[bankIndex] ?? [];
+  const userBySlot = new Map(
+    state.userPresets.map((saved) => [saved.slot, saved] as const),
+  );
+  const selectedIsUser = userBySlot.has(slot);
   return (
     <section
       className="fm1-page fm1-presets"
@@ -39,8 +44,14 @@ export function PresetsPage({ state }: PresetsPageProps) {
           {slotNumber}
         </span>
       </header>
-      <p className="fm1-label" data-action="save">
-        SAVE stores the edited voice in slot {slotNumber}.
+      <p
+        className="fm1-label"
+        data-action="save"
+        data-saved={selectedIsUser ? 'true' : 'false'}
+      >
+        {selectedIsUser
+          ? `Saved in slot ${slotNumber}.`
+          : `SAVE stores the edited voice in slot ${slotNumber}.`}
       </p>
       <ol
         className="fm1-op-list fm1-preset-list"
@@ -49,15 +60,28 @@ export function PresetsPage({ state }: PresetsPageProps) {
         {bankPresets.map((preset, index) => {
           const presetSlot = bankIndex * SLOTS_PER_BANK + index;
           const selected = presetSlot === slot;
+          const saved = userBySlot.get(presetSlot);
+          const isUser = saved !== undefined;
           return (
             <li
-              key={preset.name}
+              key={presetSlot}
               className="fm1-field fm1-preset-row"
               data-slot-index={presetSlot + 1}
               data-selected={selected ? 'true' : 'false'}
+              data-user={isUser ? 'true' : 'false'}
             >
               <span className="fm1-label">{index + 1}</span>{' '}
-              <span className="fm1-value">{preset.name}</span>
+              <span className="fm1-value">
+                {saved !== undefined ? saved.name : preset.name}
+              </span>
+              {isUser ? (
+                <>
+                  {' '}
+                  <span className="fm1-badge" data-marker="user">
+                    *
+                  </span>
+                </>
+              ) : null}
             </li>
           );
         })}

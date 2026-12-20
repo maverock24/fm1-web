@@ -45,7 +45,7 @@ function emptySlot(): Slot {
 }
 
 export class Allocator {
-  private readonly patch: Patch;
+  private patch: Patch;
   private readonly sampleRate: number;
   private readonly slots: Slot[];
   private cursor = 0;
@@ -59,6 +59,17 @@ export class Allocator {
     this.sampleRate = sampleRate;
     this.slots = [];
     for (let i = 0; i < MAX_VOICES; i++) this.slots.push(emptySlot());
+  }
+
+  /**
+   * Replace the patch for future notes and update every live voice in place,
+   * preserving its phase and envelope progress.
+   */
+  setPatch(patch: Patch): void {
+    this.patch = patch;
+    for (let i = 0; i < MAX_VOICES; i++) {
+      this.slots[i].voice?.setPatch(patch);
+    }
   }
 
   /** Allocate a voice for a note-on, stealing the oldest voice when full. */

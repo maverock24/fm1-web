@@ -6,7 +6,8 @@
 // Button behaviour:
 //   HOME / ENV / LFO / GLO / FX / ARP / SEQ  jump to that LCD page
 //   SEL                                      cycle the LCD page forward
-//   EDIT / SAVE                              save the edit buffer as a user preset
+//   EDIT                                     jump to the ENV page for the selected operator
+//   SAVE                                     save the edit buffer as a user preset
 //   OCT- / OCT+                              shift the laptop-keyboard base octave
 //   PLAY / REC                               toggle transport / record state
 // Encoder behaviour: pointer drag up/down, mouse wheel or arrow keys step the
@@ -672,6 +673,8 @@ export function Controls({
         stepPage(1);
         break;
       case 'EDIT':
+        dispatch({ type: 'setPage', page: 'ENV' });
+        break;
       case 'SAVE':
         dispatch({ type: 'saveUserPreset' });
         break;

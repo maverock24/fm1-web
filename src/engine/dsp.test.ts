@@ -7,6 +7,7 @@ import { defaultPatch } from './patch.ts';
 import type {
   ArpPatch,
   EffectsPatch,
+  Patch,
   SeqPatch,
   SeqStep,
 } from './types.ts';
@@ -414,6 +415,66 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
       expect(Object.is(tail[i], 0), `tail sample ${i} exact +0`).toBe(true);
     }
     expect(kernel.getVoices()).toHaveLength(0);
+  });
+
+  it('keeps a sounding note alive across a setPatch event and stays non-silent', () => {
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({ type: 'noteOn', frame: 0, note: 69, velocity: 127 });
+    renderRange(kernel, 0, 1024);
+    expect(kernel.getVoices()).toHaveLength(1);
+
+    const next = defaultPatch();
+    next.feedback = 5;
+    kernel.handleEvent({ type: 'setPatch', frame: 1024, patch: next });
+    const after = renderRange(kernel, 1024, 2048).left;
+
+    expect(kernel.getVoices()).toHaveLength(1);
+    let peak = 0;
+    for (let i = 0; i < after.length; i++) {
+      peak = Math.max(peak, Math.abs(after[i]));
+    }
+    expect(peak).toBeGreaterThan(0.01);
+  });
+
+  it('changing the algorithm through setPatch changes routing without dropping the voice', () => {
+    const source = defaultPatch();
+    // Give OP6 (column 0) output so its role (modulator vs carrier) is audible.
+    source.operators[0] = { ...source.operators[0], outputLevel: 99 };
+    // Algorithm 0 routes column 0 to bus 1 (modulator); algorithm 31 makes
+    // every column a carrier, including column 0.
+    const target: Patch = { ...source, algorithm: 31 };
+
+    const run = (
+      patchAfter: Patch,
+    ): { voices: number; left: Float32Array } => {
+      const kernel = new Kernel(
+        sampleRate,
+        source,
+        silentEffects(),
+        offArp(),
+        restSeq(),
+      );
+      kernel.handleEvent({ type: 'noteOn', frame: 0, note: 69, velocity: 127 });
+      renderRange(kernel, 0, 1024);
+      kernel.handleEvent({ type: 'setPatch', frame: 1024, patch: patchAfter });
+      const left = renderRange(kernel, 1024, 2048).left;
+      return { voices: kernel.getVoices().length, left };
+    };
+
+    const changed = run(target);
+    const unchanged = run(source);
+
+    expect(changed.voices).toBe(1);
+    expect(unchanged.voices).toBe(1);
+    let changedPeak = 0;
+    let unchangedPeak = 0;
+    for (let i = 0; i < changed.left.length; i++) {
+      changedPeak = Math.max(changedPeak, Math.abs(changed.left[i]));
+      unchangedPeak = Math.max(unchangedPeak, Math.abs(unchanged.left[i]));
+    }
+    expect(changedPeak).toBeGreaterThan(0.01);
+    expect(unchangedPeak).toBeGreaterThan(0.01);
+    expect(bytesOf(changed.left)).not.toEqual(bytesOf(unchanged.left));
   });
 });
 

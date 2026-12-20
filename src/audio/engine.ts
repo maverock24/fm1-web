@@ -3,6 +3,7 @@
 // The realtime context is built only inside start(), called from a gesture.
 
 import workletUrl from '../engine/worklet.ts?worker&url';
+import { isAckMessage } from '../engine/protocol.ts';
 import type { WorkletMessage } from '../engine/protocol.ts';
 import type {
   ArpPatch,
@@ -13,6 +14,9 @@ import type {
 } from '../engine/types.ts';
 
 const PROCESSOR_NAME = 'fm1-processor';
+const SYNC_ID = 1;
+/** Generous cap for the worklet handshake; a real ack arrives in milliseconds. */
+const SYNC_TIMEOUT_MS = 10000;
 
 export interface OfflineRender {
   left: Float32Array;
@@ -50,6 +54,27 @@ function nodeOptions(): AudioWorkletNodeOptions {
   };
 }
 
+function waitForAck(
+  node: AudioWorkletNode,
+  id: number,
+  timeoutMs: number,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      node.port.onmessage = null;
+      reject(new Error(`worklet sync ack timed out after ${timeoutMs} ms`));
+    }, timeoutMs);
+    node.port.onmessage = (event: MessageEvent) => {
+      const data: unknown = event.data;
+      if (isAckMessage(data) && data.id === id) {
+        clearTimeout(timer);
+        node.port.onmessage = null;
+        resolve();
+      }
+    };
+  });
+}
+
 export async function renderOffline(
   patch: Patch,
   events: readonly EngineEvent[],
@@ -63,18 +88,26 @@ export async function renderOffline(
   await ctx.audioWorklet.addModule(workletUrl);
   const node = new AudioWorkletNode(ctx, PROCESSOR_NAME, nodeOptions());
   node.connect(ctx.destination);
-  const initial: WorkletMessage = { type: 'patch', patch, frame: 0 };
-  node.port.postMessage(initial);
-  for (const event of events) node.port.postMessage(event);
   // Port messages are dispatched on the audio worklet thread. Chromium can
   // render a short OfflineAudioContext to completion before that thread has
   // processed messages posted just before startRendering, which yields a
-  // silent buffer. Suspend at frame 0, yield so the worklet thread drains its
-  // port queue, then resume.
+  // silent buffer. Suspend at frame 0, post the patch, events and a sync
+  // request, wait for the worklet's ack (proving the earlier messages are in
+  // its queue), then resume.
+  const ack = waitForAck(node, SYNC_ID, SYNC_TIMEOUT_MS);
+  const initial: WorkletMessage = { type: 'patch', patch, frame: 0 };
+  node.port.postMessage(initial);
+  for (const event of events) node.port.postMessage(event);
+  node.port.postMessage({ type: 'sync', id: SYNC_ID });
   const suspended = ctx.suspend(0);
   const rendering = ctx.startRendering();
   await suspended;
-  await new Promise((resolve) => setTimeout(resolve, 25));
+  try {
+    await ack;
+  } catch (err) {
+    void ctx.resume();
+    throw err;
+  }
   await ctx.resume();
   const buffer = await rendering;
   return {
