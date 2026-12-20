@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import type { FilterType, ReverbType } from '../engine/types.ts';
+import type { EffectsPatch } from '../engine/types.ts';
 import type { MidiChannel } from './store.ts';
 import { PRESETS } from '../engine/presets/index.ts';
 import {
   createInitialState,
   createStore,
   defaultArp,
+  defaultEffects,
   defaultSettings,
   reduce,
 } from './store.ts';
@@ -237,6 +240,146 @@ describe('store: settings clamp', () => {
     expect(store.getState().settings.seq.bank).toBe(1);
     store.dispatch({ type: 'setSeqBank', bank: -1 });
     expect(store.getState().settings.seq.bank).toBe(0);
+  });
+});
+
+describe('store: effects', () => {
+  it('createInitialState starts with all six effects off at literal defaults', () => {
+    const state = createInitialState();
+    expect(state.effects).toEqual({
+      filter: { on: false, type: 'lp', cutoff: 0, q: 1 },
+      reverb: { on: false, type: 'room', decay: 0, mix: 0 },
+      delay: { on: false, decay: 0, rate: 0, mix: 0 },
+      distortion: { on: false, gain: 0, tone: 0, level: 100 },
+      chorus: { on: false, freq: 0, depth: 0, mix: 0 },
+      phaser: { on: false, freq: 0, depth: 0, mix: 0 },
+    });
+    expect(state.effects).toEqual(defaultEffects());
+    expect(state.effects).not.toBe(defaultEffects());
+  });
+
+  it('setEffects clamps every effect field to its range', () => {
+    const store = createStore();
+    store.dispatch({
+      type: 'setEffects',
+      value: {
+        filter: { on: true, type: 'hp', cutoff: 500, q: 42 },
+        reverb: { on: true, type: 'hall', decay: 500, mix: -3 },
+        delay: { on: true, decay: -1, rate: 101, mix: 50 },
+        distortion: { on: true, gain: 999, tone: -5, level: 100 },
+        chorus: { on: true, freq: 101, depth: -1, mix: 1000 },
+        phaser: { on: true, freq: 100, depth: 101, mix: -5 },
+      },
+    });
+    const fx = store.getState().effects;
+    expect(fx.filter).toEqual({ on: true, type: 'hp', cutoff: 107, q: 10 });
+    expect(fx.reverb).toEqual({ on: true, type: 'hall', decay: 100, mix: 0 });
+    expect(fx.delay).toEqual({ on: true, decay: 0, rate: 100, mix: 50 });
+    expect(fx.distortion).toEqual({
+      on: true,
+      gain: 100,
+      tone: 0,
+      level: 100,
+    });
+    expect(fx.chorus).toEqual({ on: true, freq: 100, depth: 0, mix: 100 });
+    expect(fx.phaser).toEqual({ on: true, freq: 100, depth: 100, mix: 0 });
+  });
+
+  it('setEffects keeps untouched fields and rejects invalid type unions', () => {
+    const store = createStore();
+    store.dispatch({
+      type: 'setEffects',
+      value: { filter: { on: true, type: 'hp', cutoff: 63, q: 4 } },
+    });
+    store.dispatch({
+      type: 'setEffects',
+      value: { filter: { cutoff: 101 } } as unknown as Partial<EffectsPatch>,
+    });
+    let fx = store.getState().effects;
+    // A partial nested filter keeps on/type/q from the previous state.
+    expect(fx.filter).toEqual({ on: true, type: 'hp', cutoff: 101, q: 4 });
+    expect(fx.reverb).toEqual({
+      on: false,
+      type: 'room',
+      decay: 0,
+      mix: 0,
+    });
+
+    store.dispatch({
+      type: 'setEffects',
+      value: {
+        filter: { type: 'bogus' as unknown as FilterType },
+        reverb: { type: 'bogus' as unknown as ReverbType },
+      } as unknown as Partial<EffectsPatch>,
+    });
+    fx = store.getState().effects;
+    expect(fx.filter.type).toBe('hp');
+    expect(fx.reverb.type).toBe('room');
+  });
+
+  it('setEffect merges a per-effect partial and clamps it', () => {
+    const store = createStore();
+    store.dispatch({
+      type: 'setEffect',
+      name: 'delay',
+      value: { rate: 250, decay: 999 },
+    });
+    expect(store.getState().effects.delay).toEqual({
+      on: false,
+      decay: 100,
+      rate: 100,
+      mix: 0,
+    });
+
+    store.dispatch({
+      type: 'setEffect',
+      name: 'filter',
+      value: { on: true, cutoff: -5, q: 99 },
+    });
+    expect(store.getState().effects.filter).toEqual({
+      on: true,
+      type: 'lp',
+      cutoff: 0,
+      q: 10,
+    });
+
+    store.dispatch({
+      type: 'setEffect',
+      name: 'filter',
+      value: { cutoff: Number.NaN },
+    });
+    expect(store.getState().effects.filter.cutoff).toBe(0);
+
+    store.dispatch({
+      type: 'setEffect',
+      name: 'chorus',
+      value: { freq: 37, depth: 12, mix: 99 },
+    });
+    expect(store.getState().effects.chorus).toEqual({
+      on: false,
+      freq: 37,
+      depth: 12,
+      mix: 99,
+    });
+  });
+
+  it('setEffect ignores an unknown effect name and reduce stays pure', () => {
+    const store = createStore();
+    const before = store.getState();
+    store.dispatch({ type: 'setEffect', name: 'bogus', value: {} } as never);
+    expect(store.getState()).toBe(before);
+
+    const state = createInitialState();
+    const snapshot = JSON.stringify(state);
+    const next = reduce(state, {
+      type: 'setEffect',
+      name: 'phaser',
+      value: { mix: 55 },
+    });
+    expect(next).not.toBe(state);
+    expect(next.effects.phaser.mix).toBe(55);
+    expect(next.effects).not.toBe(state.effects);
+    expect(JSON.stringify(state)).toBe(snapshot);
   });
 });
 

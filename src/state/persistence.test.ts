@@ -3,6 +3,7 @@ import type { OperatorPatch, Patch } from '../engine/types.ts';
 import { PRESETS } from '../engine/presets/index.ts';
 import {
   EDIT_KEY,
+  EFFECTS_KEY,
   SETTINGS_KEY,
   USER_PRESETS_KEY,
   loadState,
@@ -97,15 +98,26 @@ const EXPECTED_SETTINGS_DEFAULT = {
   },
 };
 
-const FIELD: Record<string, 'edit' | 'userPresets' | 'settings'> = {
+const EXPECTED_EFFECTS_DEFAULT = {
+  filter: { on: false, type: 'lp', cutoff: 0, q: 1 },
+  reverb: { on: false, type: 'room', decay: 0, mix: 0 },
+  delay: { on: false, decay: 0, rate: 0, mix: 0 },
+  distortion: { on: false, gain: 0, tone: 0, level: 100 },
+  chorus: { on: false, freq: 0, depth: 0, mix: 0 },
+  phaser: { on: false, freq: 0, depth: 0, mix: 0 },
+};
+
+const FIELD: Record<string, 'edit' | 'userPresets' | 'settings' | 'effects'> = {
   [EDIT_KEY]: 'edit',
   [USER_PRESETS_KEY]: 'userPresets',
   [SETTINGS_KEY]: 'settings',
+  [EFFECTS_KEY]: 'effects',
 };
 
 function expectedDefault(key: string): unknown {
   if (key === EDIT_KEY) return EXPECTED_EDIT_DEFAULT;
   if (key === USER_PRESETS_KEY) return [];
+  if (key === EFFECTS_KEY) return EXPECTED_EFFECTS_DEFAULT;
   return EXPECTED_SETTINGS_DEFAULT;
 }
 
@@ -133,12 +145,28 @@ describe('persistence: round-trip', () => {
     });
     store.dispatch({ type: 'setSeqStep', index: 2, note: 60, velocity: 90 });
     store.dispatch({ type: 'setSeqBank', bank: 1 });
+    store.dispatch({
+      type: 'setEffects',
+      value: {
+        filter: { on: true, type: 'bp', cutoff: 75, q: 4 },
+        reverb: { on: true, type: 'hall', decay: 60, mix: 35 },
+        delay: { on: false, decay: 5, rate: 7, mix: 9 },
+        distortion: { on: true, gain: 20, tone: 30, level: 40 },
+        chorus: { on: false, freq: 1, depth: 2, mix: 3 },
+        phaser: { on: false, freq: 4, depth: 5, mix: 6 },
+      },
+    });
+    store.dispatch({
+      type: 'setEffect',
+      name: 'phaser',
+      value: { on: true, depth: 88 },
+    });
 
     const storage = fakeStorage();
     saveState(storage, store.getState());
 
     expect(storage.keys().sort()).toEqual(
-      [EDIT_KEY, SETTINGS_KEY, USER_PRESETS_KEY].sort(),
+      [EDIT_KEY, EFFECTS_KEY, SETTINGS_KEY, USER_PRESETS_KEY].sort(),
     );
 
     const loaded = loadState(storage);
@@ -146,6 +174,7 @@ describe('persistence: round-trip', () => {
     expect(loaded.state.edit).toEqual(store.getState().edit);
     expect(loaded.state.userPresets).toEqual(store.getState().userPresets);
     expect(loaded.state.settings).toEqual(store.getState().settings);
+    expect(loaded.state.effects).toEqual(store.getState().effects);
 
     // Spot-check literal values from the round trip.
     expect(loaded.state.edit?.name).toBe('ROUNDTRIP');
@@ -165,6 +194,19 @@ describe('persistence: round-trip', () => {
       note: 60,
       velocity: 90,
     });
+    expect(loaded.state.effects?.filter).toEqual({
+      on: true,
+      type: 'bp',
+      cutoff: 75,
+      q: 4,
+    });
+    expect(loaded.state.effects?.reverb.mix).toBe(35);
+    expect(loaded.state.effects?.phaser).toEqual({
+      on: true,
+      freq: 4,
+      depth: 88,
+      mix: 6,
+    });
   });
 
   it('an empty storage loads nothing and warns about nothing', () => {
@@ -175,7 +217,7 @@ describe('persistence: round-trip', () => {
 });
 
 describe('persistence: corrupt values', () => {
-  it.each([EDIT_KEY, USER_PRESETS_KEY, SETTINGS_KEY])(
+  it.each([EDIT_KEY, USER_PRESETS_KEY, SETTINGS_KEY, EFFECTS_KEY])(
     'corrupt JSON in %s falls back to defaults with one warning and no throw',
     (key) => {
       const storage = fakeStorage();
@@ -190,21 +232,46 @@ describe('persistence: corrupt values', () => {
     },
   );
 
-  it('all three keys corrupt at once yields every literal default', () => {
+  it('all four keys corrupt at once yields every literal default', () => {
     const storage = fakeStorage();
     storage.setItem(EDIT_KEY, 'not json at all');
     storage.setItem(USER_PRESETS_KEY, '{]');
     storage.setItem(SETTINGS_KEY, '');
+    storage.setItem(EFFECTS_KEY, '{"version":1,"data":');
 
     expect(() => loadState(storage)).not.toThrow();
     const loaded = loadState(storage);
 
-    expect(loaded.warnings).toHaveLength(3);
+    expect(loaded.warnings).toHaveLength(4);
     expect(loaded.state).toEqual({
       edit: EXPECTED_EDIT_DEFAULT,
       userPresets: [],
       settings: EXPECTED_SETTINGS_DEFAULT,
+      effects: EXPECTED_EFFECTS_DEFAULT,
     });
+  });
+
+  it('corrupt effects JSON falls back to the silent chain without throwing', () => {
+    const storage = fakeStorage();
+    storage.setItem(EFFECTS_KEY, '{not json');
+
+    const loaded = loadState(storage);
+    expect(loaded.warnings).toHaveLength(1);
+    expect(loaded.warnings[0]).toContain(EFFECTS_KEY);
+    expect(loaded.state.effects).toEqual(EXPECTED_EFFECTS_DEFAULT);
+  });
+
+  it('a non-object effects value falls back to defaults with a warning', () => {
+    const storage = fakeStorage();
+    storage.setItem(
+      EFFECTS_KEY,
+      JSON.stringify({ version: 1, data: 'not effects' }),
+    );
+
+    const loaded = loadState(storage);
+    expect(loaded.warnings).toHaveLength(1);
+    expect(loaded.warnings[0]).toContain(EFFECTS_KEY);
+    expect(loaded.state.effects).toEqual(EXPECTED_EFFECTS_DEFAULT);
   });
 
   it('drops malformed user preset entries and keeps the valid ones', () => {
@@ -253,6 +320,7 @@ describe('persistence: versions', () => {
       JSON.stringify({ version: 1, data: EXPECTED_EDIT_DEFAULT }),
     );
     storage.setItem('fm1web.v9.settings', 'garbage');
+    storage.setItem('fm1web.v9.effects', 'garbage');
 
     const loaded = loadState(storage);
     expect(loaded.state).toEqual({});
@@ -265,11 +333,17 @@ describe('persistence: versions', () => {
       EDIT_KEY,
       JSON.stringify({ version: 2, data: EXPECTED_EDIT_DEFAULT }),
     );
+    storage.setItem(
+      EFFECTS_KEY,
+      JSON.stringify({ version: 2, data: EXPECTED_EFFECTS_DEFAULT }),
+    );
 
     const loaded = loadState(storage);
-    expect(loaded.warnings).toHaveLength(1);
+    expect(loaded.warnings).toHaveLength(2);
     expect(loaded.warnings[0]).toContain(EDIT_KEY);
+    expect(loaded.warnings[1]).toContain(EFFECTS_KEY);
     expect(loaded.state.edit).toEqual(EXPECTED_EDIT_DEFAULT);
+    expect(loaded.state.effects).toEqual(EXPECTED_EFFECTS_DEFAULT);
   });
 });
 
@@ -501,6 +575,35 @@ describe('persistence: clamping on load', () => {
       },
     });
   });
+
+  it('clamps wild stored effects and fills missing effects from defaults', () => {
+    const storage = fakeStorage();
+    storage.setItem(
+      EFFECTS_KEY,
+      JSON.stringify({
+        version: 1,
+        data: {
+          filter: { on: true, type: 'sideways', cutoff: 500, q: 99 },
+          reverb: { on: 'yes', type: 'hall', decay: -10, mix: 250 },
+          delay: { on: true, decay: 12, rate: 500 },
+          distortion: { on: true, gain: -1, tone: 101, level: 55 },
+          chorus: { on: false, freq: 999, depth: -5, mix: 42 },
+          phaser: 'nonsense',
+        },
+      }),
+    );
+
+    const loaded = loadState(storage);
+    expect(loaded.warnings).toEqual([]);
+    expect(loaded.state.effects).toEqual({
+      filter: { on: true, type: 'lp', cutoff: 107, q: 10 },
+      reverb: { on: false, type: 'hall', decay: 0, mix: 100 },
+      delay: { on: true, decay: 12, rate: 100, mix: 0 },
+      distortion: { on: true, gain: 0, tone: 100, level: 55 },
+      chorus: { on: false, freq: 100, depth: 0, mix: 42 },
+      phaser: { on: false, freq: 0, depth: 0, mix: 0 },
+    });
+  });
 });
 
 describe('persistence: storage failures', () => {
@@ -526,11 +629,12 @@ describe('persistence: storage failures', () => {
     };
     expect(() => loadState(storage)).not.toThrow();
     const loaded = loadState(storage);
-    expect(loaded.warnings).toHaveLength(3);
+    expect(loaded.warnings).toHaveLength(4);
     expect(loaded.state).toEqual({
       edit: EXPECTED_EDIT_DEFAULT,
       userPresets: [],
       settings: EXPECTED_SETTINGS_DEFAULT,
+      effects: EXPECTED_EFFECTS_DEFAULT,
     });
   });
 });

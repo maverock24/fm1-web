@@ -6,10 +6,19 @@
 import type {
   ArpMode,
   ArpPatch,
+  ChorusEffect,
+  DelayEffect,
+  DistortionEffect,
+  EffectsPatch,
+  FilterEffect,
+  FilterType,
   LfoPatch,
   OperatorPatch,
   Patch,
+  PhaserEffect,
   PitchEnv,
+  ReverbEffect,
+  ReverbType,
   SeqPatch,
   SeqStep,
 } from '../engine/types.ts';
@@ -96,6 +105,29 @@ export const SEQ_VELOCITY_MIN = 1;
 export const SEQ_VELOCITY_MAX = 127;
 export const SEQ_REST_VELOCITY = 100;
 
+export const EFFECT_CUTOFF_MIN = 0;
+export const EFFECT_CUTOFF_MAX = 107;
+export const EFFECT_Q_MIN = 0;
+export const EFFECT_Q_MAX = 10;
+export const EFFECT_PARAM_MIN = 0;
+export const EFFECT_PARAM_MAX = 100;
+
+/** The six effects in the fixed post-mix order. */
+export const EFFECT_NAMES = [
+  'filter',
+  'reverb',
+  'delay',
+  'distortion',
+  'chorus',
+  'phaser',
+] as const;
+
+/** One effect slot name from EffectsPatch. */
+export type EffectName = (typeof EFFECT_NAMES)[number];
+
+const FILTER_TYPES: readonly FilterType[] = ['lp', 'bp', 'hp'];
+const REVERB_TYPES: readonly ReverbType[] = ['room', 'hall', 'plate'];
+
 /** Global settings: MIDI routing, bend range, master trim, arp and sequencer. */
 export interface Settings {
   midiChannel: MidiChannel;
@@ -122,10 +154,20 @@ export interface StoreState {
   dirty: boolean;
   userPresets: UserPreset[];
   settings: Settings;
+  effects: EffectsPatch;
 }
 
 /** Partial patch merged over the edit buffer, or an updater function. */
 export type EditPatchInput = Partial<Patch> | ((patch: Patch) => Patch);
+
+/** Per-effect partial update, narrowed by the effect slot name. */
+export type SetEffectAction = {
+  [K in EffectName]: {
+    type: 'setEffect';
+    name: K;
+    value: Partial<EffectsPatch[K]>;
+  };
+}[EffectName];
 
 export type StoreAction =
   | { type: 'selectPreset'; slot: number }
@@ -140,6 +182,8 @@ export type StoreAction =
   | { type: 'loadUserPreset'; slot: number }
   | { type: 'setSettings'; value: Partial<Settings> }
   | { type: 'setArp'; value: Partial<ArpPatch> }
+  | { type: 'setEffects'; value: Partial<EffectsPatch> }
+  | SetEffectAction
   | {
       type: 'setSeqStep';
       index: number;
@@ -162,6 +206,17 @@ function clampIntSetting(
 ): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
   return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+/** Like clampIntSetting but keeps fractions (filter Q and cutoff are real). */
+function clampFloatSetting(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, value));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -202,6 +257,18 @@ export function defaultSeq(): SeqPatch {
     steps.push({ note: null, velocity: SEQ_REST_VELOCITY });
   }
   return { bank: 0, steps };
+}
+
+/** Silent effects chain: all six effects off, identical to the worklet start. */
+export function defaultEffects(): EffectsPatch {
+  return {
+    filter: { on: false, type: 'lp', cutoff: 0, q: 1 },
+    reverb: { on: false, type: 'room', decay: 0, mix: 0 },
+    delay: { on: false, decay: 0, rate: 0, mix: 0 },
+    distortion: { on: false, gain: 0, tone: 0, level: 100 },
+    chorus: { on: false, freq: 0, depth: 0, mix: 0 },
+    phaser: { on: false, freq: 0, depth: 0, mix: 0 },
+  };
 }
 
 export function defaultSettings(): Settings {
@@ -312,6 +379,176 @@ export function clampSeq(raw: unknown): SeqPatch {
   return { bank, steps };
 }
 
+function clampFilterEffect(raw: unknown, fallback: FilterEffect): FilterEffect {
+  if (!isRecord(raw)) return { ...fallback };
+  const type =
+    typeof raw.type === 'string' &&
+    (FILTER_TYPES as readonly string[]).includes(raw.type)
+      ? (raw.type as FilterType)
+      : fallback.type;
+  return {
+    on: typeof raw.on === 'boolean' ? raw.on : fallback.on,
+    type,
+    cutoff: clampFloatSetting(
+      raw.cutoff,
+      EFFECT_CUTOFF_MIN,
+      EFFECT_CUTOFF_MAX,
+      fallback.cutoff,
+    ),
+    q: clampFloatSetting(raw.q, EFFECT_Q_MIN, EFFECT_Q_MAX, fallback.q),
+  };
+}
+
+function clampReverbEffect(raw: unknown, fallback: ReverbEffect): ReverbEffect {
+  if (!isRecord(raw)) return { ...fallback };
+  const type =
+    typeof raw.type === 'string' &&
+    (REVERB_TYPES as readonly string[]).includes(raw.type)
+      ? (raw.type as ReverbType)
+      : fallback.type;
+  return {
+    on: typeof raw.on === 'boolean' ? raw.on : fallback.on,
+    type,
+    decay: clampFloatSetting(
+      raw.decay,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.decay,
+    ),
+    mix: clampFloatSetting(
+      raw.mix,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.mix,
+    ),
+  };
+}
+
+function clampDelayEffect(raw: unknown, fallback: DelayEffect): DelayEffect {
+  if (!isRecord(raw)) return { ...fallback };
+  return {
+    on: typeof raw.on === 'boolean' ? raw.on : fallback.on,
+    decay: clampFloatSetting(
+      raw.decay,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.decay,
+    ),
+    rate: clampFloatSetting(
+      raw.rate,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.rate,
+    ),
+    mix: clampFloatSetting(
+      raw.mix,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.mix,
+    ),
+  };
+}
+
+function clampDistortionEffect(
+  raw: unknown,
+  fallback: DistortionEffect,
+): DistortionEffect {
+  if (!isRecord(raw)) return { ...fallback };
+  return {
+    on: typeof raw.on === 'boolean' ? raw.on : fallback.on,
+    gain: clampFloatSetting(
+      raw.gain,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.gain,
+    ),
+    tone: clampFloatSetting(
+      raw.tone,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.tone,
+    ),
+    level: clampFloatSetting(
+      raw.level,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.level,
+    ),
+  };
+}
+
+function clampChorusEffect(raw: unknown, fallback: ChorusEffect): ChorusEffect {
+  if (!isRecord(raw)) return { ...fallback };
+  return {
+    on: typeof raw.on === 'boolean' ? raw.on : fallback.on,
+    freq: clampFloatSetting(
+      raw.freq,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.freq,
+    ),
+    depth: clampFloatSetting(
+      raw.depth,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.depth,
+    ),
+    mix: clampFloatSetting(
+      raw.mix,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.mix,
+    ),
+  };
+}
+
+function clampPhaserEffect(raw: unknown, fallback: PhaserEffect): PhaserEffect {
+  if (!isRecord(raw)) return { ...fallback };
+  return {
+    on: typeof raw.on === 'boolean' ? raw.on : fallback.on,
+    freq: clampFloatSetting(
+      raw.freq,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.freq,
+    ),
+    depth: clampFloatSetting(
+      raw.depth,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.depth,
+    ),
+    mix: clampFloatSetting(
+      raw.mix,
+      EFFECT_PARAM_MIN,
+      EFFECT_PARAM_MAX,
+      fallback.mix,
+    ),
+  };
+}
+
+/**
+ * Merge a partial effects value over `base` and clamp every field. Missing or
+ * bad fields keep the `base` value; `on` and type unions only accept valid
+ * literals.
+ */
+export function mergeEffects(base: EffectsPatch, raw: unknown): EffectsPatch {
+  const incoming = isRecord(raw) ? raw : {};
+  return {
+    filter: clampFilterEffect(incoming.filter, base.filter),
+    reverb: clampReverbEffect(incoming.reverb, base.reverb),
+    delay: clampDelayEffect(incoming.delay, base.delay),
+    distortion: clampDistortionEffect(incoming.distortion, base.distortion),
+    chorus: clampChorusEffect(incoming.chorus, base.chorus),
+    phaser: clampPhaserEffect(incoming.phaser, base.phaser),
+  };
+}
+
+/** Clamp a stored effects patch; bad or missing fields fall back to defaults. */
+export function clampEffects(raw: unknown): EffectsPatch {
+  return mergeEffects(defaultEffects(), raw);
+}
+
 /** Clamp every settings field to its range; bad fields fall back to defaults. */
 export function clampSettings(raw: unknown): Settings {
   const defaults = defaultSettings();
@@ -346,6 +583,7 @@ export function createInitialState(): StoreState {
     dirty: false,
     userPresets: [],
     settings: defaultSettings(),
+    effects: defaultEffects(),
   };
 }
 
@@ -494,6 +732,20 @@ export function reduce(state: StoreState, action: StoreAction): StoreState {
             bank: clampInt(action.bank, SEQ_BANK_MIN, SEQ_BANK_MAX),
           },
         },
+      };
+    }
+
+    case 'setEffects': {
+      return { ...state, effects: mergeEffects(state.effects, action.value) };
+    }
+
+    case 'setEffect': {
+      if (!EFFECT_NAMES.includes(action.name)) return state;
+      return {
+        ...state,
+        effects: mergeEffects(state.effects, {
+          [action.name]: action.value,
+        }),
       };
     }
 

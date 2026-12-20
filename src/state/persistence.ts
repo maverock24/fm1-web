@@ -8,8 +8,10 @@ import type { Patch } from '../engine/types.ts';
 import { clampPatch, defaultPatch, validatePatch } from '../engine/patch.ts';
 import type { StoreState, UserPreset } from './store.ts';
 import {
+  clampEffects,
   clampPresetSlot,
   clampSettings,
+  defaultEffects,
   defaultSettings,
 } from './store.ts';
 
@@ -19,6 +21,7 @@ export const STORAGE_VERSION = 1;
 export const EDIT_KEY = 'fm1web.v1.edit';
 export const USER_PRESETS_KEY = 'fm1web.v1.userPresets';
 export const SETTINGS_KEY = 'fm1web.v1.settings';
+export const EFFECTS_KEY = 'fm1web.v1.effects';
 
 /** The subset of Web Storage the persistence layer needs. */
 export interface StorageLike {
@@ -30,7 +33,7 @@ export interface StorageLike {
 /** The slice of store state that is persisted. */
 export type PersistedState = Pick<
   StoreState,
-  'edit' | 'userPresets' | 'settings'
+  'edit' | 'userPresets' | 'settings' | 'effects'
 >;
 
 export interface LoadResult {
@@ -173,6 +176,19 @@ export function loadState(storage: StorageLike): LoadResult {
     state.settings = defaultSettings();
   }
 
+  const effectsEntry = readEntry(storage, EFFECTS_KEY);
+  if (effectsEntry.kind === 'ok') {
+    state.effects = isRecord(effectsEntry.data)
+      ? clampEffects(effectsEntry.data)
+      : defaultEffects();
+    if (!isRecord(effectsEntry.data)) {
+      warnings.push(`${EFFECTS_KEY}: invalid effects, using defaults`);
+    }
+  } else if (effectsEntry.kind === 'bad') {
+    warnings.push(`${EFFECTS_KEY}: ${effectsEntry.reason}, using defaults`);
+    state.effects = defaultEffects();
+  }
+
   return { state, warnings };
 }
 
@@ -185,9 +201,10 @@ function writeEntry(storage: StorageLike, key: string, data: unknown): void {
   }
 }
 
-/** Write the edit buffer, user presets and settings under versioned keys. */
+/** Write edit buffer, user presets, settings and effects under versioned keys. */
 export function saveState(storage: StorageLike, state: PersistedState): void {
   writeEntry(storage, EDIT_KEY, state.edit);
   writeEntry(storage, USER_PRESETS_KEY, state.userPresets);
   writeEntry(storage, SETTINGS_KEY, state.settings);
+  writeEntry(storage, EFFECTS_KEY, state.effects);
 }

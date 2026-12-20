@@ -10,16 +10,6 @@ import type {
 } from '../../engine/types.ts';
 import type { StoreState } from '../../state/store.ts';
 
-/** Silent effects chain: the same values the worklet starts from. */
-export const DEFAULT_EFFECTS: EffectsPatch = {
-  filter: { on: false, type: 'lp', cutoff: 0, q: 1 },
-  reverb: { on: false, type: 'room', decay: 0, mix: 0 },
-  delay: { on: false, decay: 0, rate: 0, mix: 0 },
-  distortion: { on: false, gain: 0, tone: 0, level: 100 },
-  chorus: { on: false, freq: 0, depth: 0, mix: 0 },
-  phaser: { on: false, freq: 0, depth: 0, mix: 0 },
-};
-
 /** Fixed effect order from D10 / research Q3. */
 export const FX_ORDER = [
   'filter',
@@ -44,8 +34,6 @@ const REVERB_TYPE_NAMES: Record<ReverbType, string> = {
 
 export interface FxPageProps {
   state: StoreState;
-  /** Effects patch to show; defaults to the silent chain. */
-  effects?: EffectsPatch;
 }
 
 interface FxParam {
@@ -138,8 +126,8 @@ function fxRows(fx: EffectsPatch): FxRow[] {
   ];
 }
 
-export function FxPage({ state, effects = DEFAULT_EFFECTS }: FxPageProps) {
-  const rows = fxRows(effects);
+export function FxPage({ state }: FxPageProps) {
+  const rows = fxRows(state.effects);
   return (
     <section
       className="fm1-page fm1-fx"

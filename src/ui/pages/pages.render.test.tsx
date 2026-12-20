@@ -324,9 +324,6 @@ describe('Lcd FX page', () => {
   });
 
   it('shows a literal effects patch value, on state and parameter names', () => {
-    const state = stubState('FX', {}, {
-      settings: { ...createInitialState().settings, effectChannel: 2 },
-    });
     const effects: EffectsPatch = {
       filter: { on: true, type: 'hp', cutoff: 63, q: 4 },
       reverb: { on: true, type: 'plate', decay: 88, mix: 42 },
@@ -335,9 +332,11 @@ describe('Lcd FX page', () => {
       chorus: { on: false, freq: 1, depth: 2, mix: 3 },
       phaser: { on: false, freq: 4, depth: 5, mix: 6 },
     };
-    const html = renderToStaticMarkup(
-      <FxPage state={state} effects={effects} />,
-    );
+    const state = stubState('FX', {}, {
+      settings: { ...createInitialState().settings, effectChannel: 2 },
+      effects,
+    });
+    const html = renderToStaticMarkup(<FxPage state={state} />);
     expect(html).toContain('data-effect-channel="2"');
     expect(html).toContain('data-effect="filter" data-on="true"');
     expect(html).toContain('data-effect="delay" data-on="false"');
