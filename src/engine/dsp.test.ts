@@ -1,12 +1,15 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sixteenthStepFrames } from './arp.ts';
+import { getKit, kitPadForNote } from './drums.ts';
 import { delayTimeSamples } from './effects.ts';
 import { Kernel } from './dsp.ts';
 import { defaultPatch } from './patch.ts';
+import { renderVoice } from './voice.ts';
 import type {
   ArpPatch,
   EffectsPatch,
+  KitPatch,
   Patch,
   SeqPatch,
   SeqStep,
@@ -56,6 +59,30 @@ function makeKernel(
   seq: SeqPatch = restSeq(),
 ): Kernel {
   return new Kernel(sampleRate, defaultPatch(), effects, arp, seq);
+}
+
+function kitPatchOf(kitId: string): KitPatch {
+  const kit = getKit(kitId);
+  return { on: true, id: kit.id, pads: kit.pads };
+}
+
+function fmPadPatchOf(kitId: string, note: number): Patch {
+  const pad = kitPadForNote(kitId, note);
+  if (pad === null || pad.kind !== 'fm') {
+    throw new Error(`no FM pad for ${kitId} note ${note}`);
+  }
+  return pad.patch;
+}
+
+function samplePadOf(
+  kitId: string,
+  note: number,
+): { sampleId: string; gain: number } {
+  const pad = kitPadForNote(kitId, note);
+  if (pad === null || pad.kind !== 'sample') {
+    throw new Error(`no sample pad for ${kitId} note ${note}`);
+  }
+  return { sampleId: pad.sampleId, gain: pad.gain };
 }
 
 function sixCarrierPatch(): Patch {
@@ -655,6 +682,217 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
     expect(changedPeak).toBeGreaterThan(0.01);
     expect(unchangedPeak).toBeGreaterThan(0.01);
     expect(bytesOf(changed.left)).not.toEqual(bytesOf(unchanged.left));
+  });
+
+  it('plays a kit pad note with the pad patch instead of the edit patch', () => {
+    const frames = 2048;
+    const pad = fmPadPatchOf('fm-electro', 53);
+
+    const kitKernel = makeKernel(sampleRate);
+    kitKernel.handleEvent({
+      type: 'setKit',
+      frame: 0,
+      kit: kitPatchOf('fm-electro'),
+    });
+    kitKernel.handleEvent({ type: 'noteOn', frame: 0, note: 53, velocity: 100 });
+    const kitOut = renderRange(kitKernel, 0, frames).left;
+
+    const padKernel = new Kernel(
+      sampleRate,
+      pad,
+      silentEffects(),
+      offArp(),
+      restSeq(),
+    );
+    padKernel.handleEvent({ type: 'noteOn', frame: 0, note: 53, velocity: 100 });
+    const padOut = renderRange(padKernel, 0, frames).left;
+
+    const editKernel = makeKernel(sampleRate);
+    editKernel.handleEvent({ type: 'noteOn', frame: 0, note: 53, velocity: 100 });
+    const editOut = renderRange(editKernel, 0, frames).left;
+
+    expect(kitKernel.getVoices().map((v) => v.note)).toEqual([53]);
+    expect(bytesOf(kitOut)).toEqual(bytesOf(padOut));
+    expect(bytesOf(kitOut)).not.toEqual(bytesOf(editOut));
+
+    // Pad 4 (closed hat) stays below the limiter knee, so the kernel output
+    // matches a direct renderVoice of the pad patch byte for byte.
+    const hat = fmPadPatchOf('fm-electro', 57);
+    const hatKernel = makeKernel(sampleRate);
+    hatKernel.handleEvent({
+      type: 'setKit',
+      frame: 0,
+      kit: kitPatchOf('fm-electro'),
+    });
+    hatKernel.handleEvent({ type: 'noteOn', frame: 0, note: 57, velocity: 100 });
+    const hatOut = renderRange(hatKernel, 0, frames).left;
+    expect(bytesOf(hatOut)).toEqual(
+      bytesOf(renderVoice(hat, 57, 100, sampleRate, frames)),
+    );
+  });
+
+  it('leaves notes outside 53..68 on the edit patch while a kit is active', () => {
+    const frames = 2048;
+    const kitKernel = makeKernel(sampleRate);
+    kitKernel.handleEvent({
+      type: 'setKit',
+      frame: 0,
+      kit: kitPatchOf('fm-electro'),
+    });
+    kitKernel.handleEvent({ type: 'noteOn', frame: 0, note: 70, velocity: 100 });
+    const kitOut = renderRange(kitKernel, 0, frames).left;
+
+    const plain = makeKernel(sampleRate);
+    plain.handleEvent({ type: 'noteOn', frame: 0, note: 70, velocity: 100 });
+    const plainOut = renderRange(plain, 0, frames).left;
+
+    expect(kitKernel.getVoices()).toHaveLength(1);
+    expect(bytesOf(kitOut)).toEqual(bytesOf(plainOut));
+  });
+
+  it('restores the edit patch for pad notes after setKit(null)', () => {
+    const frames = 2048;
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({
+      type: 'setKit',
+      frame: 0,
+      kit: kitPatchOf('fm-electro'),
+    });
+    kernel.handleEvent({ type: 'setKit', frame: 512, kit: null });
+    kernel.handleEvent({ type: 'noteOn', frame: 512, note: 53, velocity: 100 });
+    const out = renderRange(kernel, 0, frames).left;
+
+    const plain = makeKernel(sampleRate);
+    plain.handleEvent({ type: 'noteOn', frame: 512, note: 53, velocity: 100 });
+    const plainOut = renderRange(plain, 0, frames).left;
+
+    expect(allZero(out.subarray(0, 512))).toBe(true);
+    expect(bytesOf(out)).toEqual(bytesOf(plainOut));
+  });
+
+  it('releases only the matching kit pad voice on noteOff', () => {
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({
+      type: 'setKit',
+      frame: 0,
+      kit: kitPatchOf('fm-electro'),
+    });
+    kernel.handleEvent({ type: 'noteOn', frame: 0, note: 53, velocity: 100 });
+    kernel.handleEvent({ type: 'noteOn', frame: 0, note: 54, velocity: 100 });
+    renderRange(kernel, 0, 256);
+    expect(kernel.getVoices().every((v) => v.held)).toBe(true);
+
+    kernel.handleEvent({ type: 'noteOff', frame: 256, note: 53 });
+    renderRange(kernel, 256, 64);
+    const voices = kernel.getVoices();
+    expect(voices.find((v) => v.note === 53)?.releasing).toBe(true);
+    expect(voices.find((v) => v.note === 54)?.held).toBe(true);
+
+    renderRange(kernel, 320, 8192);
+    expect(kernel.getVoices().map((v) => v.note)).toEqual([54]);
+  });
+
+  it('triggers a sample pad without starting an FM voice', () => {
+    const pad = samplePadOf('beat', 53);
+    const pcm = new Float32Array(64).fill(0.25);
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({
+      type: 'sampleLoad',
+      frame: 0,
+      id: pad.sampleId,
+      pcm,
+      sampleRate,
+    });
+    kernel.handleEvent({ type: 'setKit', frame: 0, kit: kitPatchOf('beat') });
+    kernel.handleEvent({ type: 'noteOn', frame: 1000, note: 53, velocity: 127 });
+    const { left } = renderRange(kernel, 0, 1200);
+
+    expect(kernel.getVoices()).toHaveLength(0);
+    expect(allZero(left.subarray(0, 1000))).toBe(true);
+    expect(left[1000]).toBe(0.25);
+    expect(left[1063]).toBe(0.25);
+    expect(allZero(left.subarray(1064))).toBe(true);
+  });
+
+  it('plays a loaded sample at its exact frame and stops at its end', () => {
+    const pcm = new Float32Array(64).fill(0.25);
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({
+      type: 'sampleLoad',
+      frame: 0,
+      id: 'probe',
+      pcm,
+      sampleRate,
+    });
+    kernel.handleEvent({
+      type: 'samplePlay',
+      frame: 1000,
+      id: 'probe',
+      velocity: 127,
+    });
+    const { left, right } = renderRange(kernel, 0, 1400);
+
+    expect(allZero(left.subarray(0, 1000))).toBe(true);
+    for (let i = 1000; i < 1064; i++) expect(left[i]).toBe(0.25);
+    expect(allZero(left.subarray(1064))).toBe(true);
+    expect(bytesOf(left)).toEqual(bytesOf(right));
+  });
+
+  it('sends samples through the effects chain without exceeding 1.0', () => {
+    const pcm = new Float32Array(64).fill(0.25);
+    const fx = silentEffects();
+    fx.delay = { on: true, decay: 20, rate: 0, mix: 100 };
+    const kernel = makeKernel(sampleRate, fx);
+    kernel.handleEvent({
+      type: 'sampleLoad',
+      frame: 0,
+      id: 'probe',
+      pcm,
+      sampleRate,
+    });
+    kernel.handleEvent({
+      type: 'samplePlay',
+      frame: 0,
+      id: 'probe',
+      velocity: 127,
+    });
+    const { left } = renderRange(kernel, 0, 4096);
+
+    const delayFrames = delayTimeSamples(0, sampleRate);
+    expect(allZero(left.subarray(0, delayFrames))).toBe(true);
+    let peakAfter = 0;
+    let energyAfter = 0;
+    for (let i = delayFrames; i < left.length; i++) {
+      expect(Number.isFinite(left[i])).toBe(true);
+      peakAfter = Math.max(peakAfter, Math.abs(left[i]));
+      energyAfter += left[i] * left[i];
+    }
+    expect(energyAfter).toBeGreaterThan(0);
+    expect(peakAfter).toBeGreaterThan(0.05);
+    expect(peakAfter).toBeLessThanOrEqual(1);
+  });
+
+  it('routes kit notes deterministically', () => {
+    const run = (): Float32Array => {
+      const kernel = makeKernel(sampleRate);
+      kernel.handleEvent({
+        type: 'setKit',
+        frame: 0,
+        kit: kitPatchOf('fm-electro'),
+      });
+      kernel.handleEvent({ type: 'noteOn', frame: 0, note: 53, velocity: 100 });
+      kernel.handleEvent({ type: 'noteOn', frame: 64, note: 55, velocity: 90 });
+      kernel.handleEvent({ type: 'noteOff', frame: 512, note: 53 });
+      kernel.handleEvent({ type: 'setKit', frame: 768, kit: null });
+      kernel.handleEvent({ type: 'noteOn', frame: 768, note: 60, velocity: 100 });
+      return renderRange(kernel, 0, 2048).left;
+    };
+    const first = run();
+    const second = run();
+    expect(bytesOf(first)).toEqual(bytesOf(second));
+    let peak = 0;
+    for (const x of first) peak = Math.max(peak, Math.abs(x));
+    expect(peak).toBeGreaterThan(0.05);
   });
 });
 

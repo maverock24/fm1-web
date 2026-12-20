@@ -174,6 +174,25 @@ export interface SeqPatch {
   banks: [SeqStep[], SeqStep[]];
 }
 
+/** One pad of a kit as it crosses the engine boundary (S10, D8/D9). */
+export type KitPadWire =
+  | { index: number; label: string; kind: 'empty' }
+  | { index: number; label: string; kind: 'fm'; patch: Patch }
+  | {
+      index: number;
+      label: string;
+      kind: 'sample';
+      sampleId: string;
+      gain: number;
+    };
+
+/** Kit state for the kernel: `on` off leaves every note on the edit patch. */
+export interface KitPatch {
+  on: boolean;
+  id: string | null;
+  pads: readonly KitPadWire[];
+}
+
 /**
  * Events that drive the engine, each stamped with a sample frame.
  * `sustain.value` is 0 when the pedal is released and non-zero (the CC64
@@ -191,4 +210,19 @@ export type EngineEvent =
   | { type: 'setEffects'; frame: number; effects: EffectsPatch }
   | { type: 'arp'; frame: number; arp: ArpPatch }
   | { type: 'seq'; frame: number; seq: SeqPatch }
-  | { type: 'transport'; frame: number; running: boolean };
+  | { type: 'transport'; frame: number; running: boolean }
+  | { type: 'setKit'; frame: number; kit: KitPatch | null }
+  | {
+      type: 'sampleLoad';
+      frame: number;
+      id: string;
+      pcm: Float32Array;
+      sampleRate: number;
+    }
+  | {
+      type: 'samplePlay';
+      frame: number;
+      id: string;
+      velocity: number;
+      gain?: number;
+    };

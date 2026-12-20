@@ -31,6 +31,8 @@ interface Slot {
   startFrame: number;
   seq: number;
   state: VoiceState;
+  /** True when the voice was built from a per-note patch (a kit pad). */
+  ownPatch: boolean;
 }
 
 function emptySlot(): Slot {
@@ -41,6 +43,7 @@ function emptySlot(): Slot {
     startFrame: 0,
     seq: 0,
     state: 'held',
+    ownPatch: false,
   };
 }
 
@@ -64,18 +67,25 @@ export class Allocator {
   }
 
   /**
-   * Replace the patch for future notes and update every live voice in place,
-   * preserving its phase and envelope progress.
+   * Replace the patch for future notes and update every live voice that does
+   * not carry its own patch (kit pad voices keep their pad patch), preserving
+   * phase and envelope progress.
    */
   setPatch(patch: Patch): void {
     this.patch = patch;
     for (let i = 0; i < MAX_VOICES; i++) {
-      this.slots[i].voice?.setPatch(patch);
+      const slot = this.slots[i];
+      if (slot.ownPatch) continue;
+      slot.voice?.setPatch(patch);
     }
   }
 
-  /** Allocate a voice for a note-on, stealing the oldest voice when full. */
-  noteOn(note: number, velocity: number, frame: number): void {
+  /**
+   * Allocate a voice for a note-on, stealing the oldest voice when full. An
+   * optional `patch` builds this voice from its own patch (a kit pad) and
+   * marks it so later `setPatch` calls leave it alone.
+   */
+  noteOn(note: number, velocity: number, frame: number, patch?: Patch): void {
     let target = -1;
     for (let i = 0; i < MAX_VOICES; i++) {
       const idx = (this.cursor + i) % MAX_VOICES;
@@ -101,7 +111,12 @@ export class Allocator {
       }
     }
 
-    const voice = new Voice(this.patch, note, velocity, this.sampleRate);
+    const voice = new Voice(
+      patch ?? this.patch,
+      note,
+      velocity,
+      this.sampleRate,
+    );
     voice.setPitchBend(this.pitchBendSemitones);
     voice.setModWheelScale(this.modWheelScale);
     this.slots[target] = {
@@ -111,6 +126,7 @@ export class Allocator {
       startFrame: frame,
       seq: this.seq++,
       state: 'held',
+      ownPatch: patch !== undefined,
     };
     this.cursor = (target + 1) % MAX_VOICES;
   }

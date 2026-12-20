@@ -7,13 +7,21 @@ import { Allocator } from './allocator.ts';
 import type { VoiceSnapshot } from './allocator.ts';
 import { Arpeggiator } from './arp.ts';
 import type { ArpConfig, ArpEvent } from './arp.ts';
+import {
+  KIT_PAD_BASE_NOTE,
+  KIT_PAD_COUNT,
+  kitPadForNote,
+} from './drums.ts';
 import { EffectsChain } from './effects.ts';
+import { SamplePlayer } from './sample.ts';
 import { SEQ_BANKS, SEQ_STEPS, Sequencer } from './seq.ts';
 import type { SeqEvent } from './seq.ts';
 import type {
   ArpPatch,
   EffectsPatch,
   EngineEvent,
+  KitPadWire,
+  KitPatch,
   Patch,
   SeqPatch,
 } from './types.ts';
@@ -72,6 +80,9 @@ export class Kernel {
   private allocator: Allocator;
   private readonly arp: Arpeggiator;
   private readonly seq: Sequencer;
+  /** Kit mode: null or `on: false` keeps every note on the edit patch. */
+  private kit: KitPatch | null = null;
+  private readonly samples: SamplePlayer;
   private queue: QueuedEvent[] = [];
   private master = 1;
   private pitchBendSemitones = 0;
@@ -96,6 +107,7 @@ export class Kernel {
     this.allocator = new Allocator(this.patch, this.sampleRate);
     this.arp = new Arpeggiator(toArpConfig(arp), this.sampleRate, 0);
     this.seq = new Sequencer(seqConfigOf(seq), this.sampleRate, 0);
+    this.samples = new SamplePlayer();
   }
 
   /** Queue an event; events with equal frames keep their arrival order. */
@@ -169,8 +181,11 @@ export class Kernel {
       if (len > count - pos) len = count - pos;
       if (len < 1) len = 1;
       const segment = this.allocator.render(len, frame);
+      const drums = this.samples.render(len, frame);
       for (let i = 0; i < len; i++) {
-        mono[pos + i] = segment[i];
+        // Sampled drums join the mono mix before the effects chain so they
+        // pass FX and the limiter like every FM voice.
+        mono[pos + i] = segment[i] + drums[i];
       }
       pos += len;
       frame += len;
@@ -202,15 +217,65 @@ export class Kernel {
     for (const ev of seqEvents) this.applySeqEvent(ev, frame);
   }
 
+  /**
+   * Kit pad for `note` while kit mode is on: pads cover notes 53..68. The
+   * kit patch's own pads win; a kit patch without pads falls back to the
+   * built-in tables in drums.ts. Notes outside the range return null so the
+   * edit patch applies.
+   */
+  private padForNote(note: number): KitPadWire | null {
+    const kit = this.kit;
+    if (kit === null || !kit.on) return null;
+    if (
+      !Number.isInteger(note) ||
+      note < KIT_PAD_BASE_NOTE ||
+      note >= KIT_PAD_BASE_NOTE + KIT_PAD_COUNT
+    ) {
+      return null;
+    }
+    const pad = kit.pads[note - KIT_PAD_BASE_NOTE];
+    if (pad !== undefined) return pad;
+    if (kit.id === null) return null;
+    try {
+      return kitPadForNote(kit.id, note);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Single note-on entry point for MIDI, arp and sequencer events: in kit
+   * mode a pad note plays its own patch (or triggers its sample and starts no
+   * FM voice), every other note uses the global edit patch.
+   */
+  private noteOnRouted(note: number, velocity: number, frame: number): void {
+    const pad = this.padForNote(note);
+    if (pad === null) {
+      this.allocator.noteOn(note, velocity, frame);
+      return;
+    }
+    if (pad.kind === 'fm') {
+      this.allocator.noteOn(note, velocity, frame, pad.patch);
+      return;
+    }
+    if (pad.kind === 'sample') {
+      this.samples.trigger(
+        pad.sampleId,
+        { gain: pad.gain, velocity },
+        frame,
+      );
+    }
+  }
+
   private applyArpEvent(ev: ArpEvent, frame: number): void {
     const at = ev.frame <= frame ? frame : finiteFrame(ev.frame);
-    if (ev.on) this.allocator.noteOn(ev.note, ev.velocity, at);
+    if (ev.on) this.noteOnRouted(ev.note, ev.velocity, at);
     else this.allocator.noteOff(ev.note, at);
   }
 
   private applySeqEvent(ev: SeqEvent, frame: number): void {
     const at = ev.frame <= frame ? frame : finiteFrame(ev.frame);
-    if (ev.on) this.allocator.noteOn(ev.note, ev.velocity, at);
+    if (ev.on) this.noteOnRouted(ev.note, ev.velocity, at);
     else this.allocator.noteOff(ev.note, at);
   }
 
@@ -218,7 +283,7 @@ export class Kernel {
     switch (ev.type) {
       case 'noteOn':
         if (this.arp.mode !== 6) this.arp.noteOn(ev.note, frame, ev.velocity);
-        else this.allocator.noteOn(ev.note, ev.velocity, frame);
+        else this.noteOnRouted(ev.note, ev.velocity, frame);
         break;
       case 'noteOff':
         if (this.arp.mode !== 6) this.arp.noteOff(ev.note, frame);
@@ -259,6 +324,19 @@ export class Kernel {
       case 'transport':
         if (ev.running) this.seq.start(frame);
         else this.seq.stop(frame);
+        break;
+      case 'setKit':
+        this.kit = ev.kit;
+        break;
+      case 'sampleLoad':
+        this.samples.load(ev.id, ev.pcm, ev.sampleRate);
+        break;
+      case 'samplePlay':
+        this.samples.trigger(
+          ev.id,
+          { gain: ev.gain ?? 1, velocity: ev.velocity },
+          frame,
+        );
         break;
     }
   }
