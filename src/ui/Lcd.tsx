@@ -54,10 +54,17 @@ function renderPage(
   }
 }
 
-export function Lcd({ page, state, voiceCount = 0, lastNote = '--' }: LcdProps) {
+export function Lcd({
+  page,
+  state,
+  voiceCount = 0,
+  lastNote = '--',
+}: LcdProps) {
   return (
     <div className="fm1-lcd" data-page={page}>
-      {renderPage(page, state, voiceCount, lastNote)}
+      <div className="fm1-lcd-scroll">
+        {renderPage(page, state, voiceCount, lastNote)}
+      </div>
     </div>
   );
 }

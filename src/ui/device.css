@@ -14,9 +14,12 @@
  *     .fm1-engine-status--error  engine failure variant
  *     .fm1-hint            laptop keyboard hint line
  *   Layout / frame:
- *     .fm1-device          centred responsive device container (max-width 760px)
- *     .fm1-lcd             240x240 CSS pixel LCD panel
- *     .fm1-page            page section inside the LCD
+ *     .fm1-device          centred responsive device container (base max-width
+ *                          760px; 1100px from 700px; two-column grid from
+ *                          1000px in landscape)
+ *     .fm1-lcd             240x240 CSS pixel LCD panel (never scaled)
+ *     .fm1-lcd-scroll      scroll viewport inside the LCD (vertical pan only)
+ *     .fm1-page            page section inside the LCD (scrolls vertically)
  *     .fm1-page-header     page title row
  *     .fm1-page-title      page title text
  *     .fm1-field           label + value row
@@ -41,17 +44,28 @@
  *     .fm1-preset-list     scrollable 32-row preset list
  *     .fm1-preset-row      one preset name row
  *   Device controls (S17):
- *     .fm1-key-row         relative row of keys
+ *     .fm1-key-row         relative row of keys (96px tall, 140px on tablet)
  *     .fm1-key             one white key (absolute black keys overlay)
  *     .fm1-key--black      one black key (positioned over white keys)
+ *     .fm1-pad-grid        4x4 kit pad grid replacing the key row in kit mode
+ *     .fm1-pad             one kit pad button (min 44x44)
+ *     .fm1-pad--selected   selected kit pad state
  *     .fm1-controls        button + encoder strip
  *     .fm1-buttons         button group inside the strip
  *     .fm1-encoders        encoder group inside the strip
  *     .fm1-button          one panel button
  *     .fm1-button--active  pressed/selected button state
  *     .fm1-encoder         one encoder column
- *     .fm1-encoder-dial    encoder knob button (drag / wheel / arrows)
+ *     .fm1-encoder-dial    encoder knob button, 44x44 hit box with a 32px
+ *                          gradient disc drawn inside the content box
  *     .fm1-encoder-label   encoder caption
+ *
+ * Breakpoints (min-width scoped so desktop keeps the base rules):
+ *   max-width 699px   phone padding / status spacing
+ *   min-width 700px   tablet: 1100px device cap, 140px keys, 13px buttons
+ *   min-width 1000px and orientation landscape: two-column device grid
+ *
+ * Touch targets are at least 44x44 on every viewport. No :hover rules.
  *
  * Contrast: LCD foreground #e8f5e9 on #0d1a12, muted #a8d5b5 on #0d1a12,
  * badge #ffe28a on #0d1a12 all clear 4.5:1. Black key border #5a7a6a on the
@@ -100,12 +114,22 @@ body {
   border-radius: 4px;
 }
 
+.fm1-lcd-scroll {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+}
+
 .fm1-page {
   display: flex;
   flex-direction: column;
   gap: 4px;
   height: 100%;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .fm1-page-header {
@@ -270,6 +294,44 @@ body {
   background: #2e6b48;
 }
 
+.fm1-pad-grid {
+  justify-self: center;
+}
+
+.fm1-pad {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 6px;
+  overflow: hidden;
+  color: #e8ece9;
+  font: inherit;
+  font-size: 10px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: #1c2420;
+  /* 3.90:1 against #101418 page background, 3.98:1 against white keys. */
+  border: 1px solid #5a7a6a;
+  border-radius: 4px;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.fm1-pad[aria-pressed='true'] {
+  color: #e8f5e9;
+  background: #2e6b48;
+}
+
+.fm1-pad.fm1-pad--selected {
+  color: #0d1a12;
+  background: #7dffb0;
+  border-color: #7dffb0;
+}
+
 .fm1-controls {
   display: flex;
   flex-direction: column;
@@ -290,7 +352,12 @@ body {
 }
 
 .fm1-button {
-  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
   color: #e8ece9;
   font: inherit;
   font-size: 11px;
@@ -298,6 +365,7 @@ body {
   border: 1px solid #2c3a30;
   border-radius: 3px;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
 .fm1-button--active {
@@ -315,11 +383,12 @@ body {
 }
 
 .fm1-encoder-dial {
-  width: 32px;
-  height: 32px;
-  padding: 0;
+  width: 44px;
+  height: 44px;
+  padding: 6px;
   background: radial-gradient(circle at 35% 35%, #3a4a40, #141b16);
-  border: 1px solid #2c3a30;
+  background-clip: content-box;
+  border: 0;
   border-radius: 50%;
   cursor: pointer;
   touch-action: none;
@@ -328,7 +397,8 @@ body {
 
 .fm1-button:focus-visible,
 .fm1-encoder-dial:focus-visible,
-.fm1-key:focus-visible {
+.fm1-key:focus-visible,
+.fm1-pad:focus-visible {
   outline: 2px solid #7dffb0;
   outline-offset: 2px;
 }
@@ -346,7 +416,10 @@ body {
   align-items: center;
   gap: 8px;
   min-height: 100vh;
+  min-height: 100dvh;
   padding: 16px 0 0;
+  padding: max(16px, env(safe-area-inset-top)) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
 .fm1-app-header {
@@ -400,4 +473,75 @@ body {
   color: #a8d5b5;
   font-size: 10px;
   text-align: center;
+}
+
+/* Phone: tighter frame padding; touch targets stay at 44px. */
+@media (max-width: 699px) {
+  .fm1-device {
+    gap: 12px;
+    padding: 12px 8px 16px;
+  }
+
+  .fm1-status-line {
+    gap: 8px;
+  }
+}
+
+/* Tablet and wider: drop the 760px cap, larger keys and buttons. */
+@media (min-width: 700px) {
+  .fm1-device {
+    width: 100%;
+    max-width: 1100px;
+    padding: 16px 16px 24px;
+  }
+
+  .fm1-key-row {
+    max-width: 100%;
+    height: 140px;
+  }
+
+  .fm1-button {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 10px 14px;
+    font-size: 13px;
+  }
+
+  .fm1-pad {
+    font-size: 12px;
+  }
+}
+
+/* Landscape tablet and desktop: LCD left, controls above keys right. */
+@media (min-width: 1000px) and (orientation: landscape) {
+  .fm1-device {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-items: center;
+    justify-items: center;
+    gap: 12px 16px;
+  }
+
+  .fm1-lcd {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+
+  .fm1-controls {
+    grid-column: 2;
+    grid-row: 1;
+    justify-self: stretch;
+  }
+
+  .fm1-key-row {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
+  .fm1-pad-grid {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: center;
+  }
 }
