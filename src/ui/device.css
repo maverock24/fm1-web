@@ -3,6 +3,16 @@
  * modules in this slice (S17 wires this file into main.tsx).
  *
  * Class vocabulary shared with later slices:
+ *   App frame:
+ *     .fm1-app             page-level column wrapper
+ *     .fm1-app-header      title + status line + engine status
+ *     .fm1-app-title       "FM-1" page title
+ *     .fm1-status-line     page / preset / voice count readout row
+ *     .fm1-status-item     one readout label + value pair
+ *     .fm1-status-value    bright readout value
+ *     .fm1-engine-status   small audio engine status line
+ *     .fm1-engine-status--error  engine failure variant
+ *     .fm1-hint            laptop keyboard hint line
  *   Layout / frame:
  *     .fm1-device          centred responsive device container (max-width 760px)
  *     .fm1-lcd             240x240 CSS pixel LCD panel
@@ -26,15 +36,17 @@
  *     .fm1-op-role         CARRIER or MOD tag
  *     .fm1-op-freq         ratio / fixed frequency readout
  *     .fm1-feedback-badge  FB marker on the feedback operator
- *   Device controls (S17+):
- *     .fm1-key-row         row of keys
- *     .fm1-key             one white key
- *     .fm1-key--black      one black key
+ *   Device controls (S17):
+ *     .fm1-key-row         relative row of keys
+ *     .fm1-key             one white key (absolute black keys overlay)
+ *     .fm1-key--black      one black key (positioned over white keys)
  *     .fm1-controls        button + encoder strip
+ *     .fm1-buttons         button group inside the strip
+ *     .fm1-encoders        encoder group inside the strip
  *     .fm1-button          one panel button
  *     .fm1-button--active  pressed/selected button state
  *     .fm1-encoder         one encoder column
- *     .fm1-encoder-dial    encoder knob
+ *     .fm1-encoder-dial    encoder knob button (drag / wheel / arrows)
  *     .fm1-encoder-label   encoder caption
  *
  * Contrast: LCD foreground #e8f5e9 on #0d1a12, muted #a8d5b5 on #0d1a12,
@@ -201,33 +213,60 @@ body {
 }
 
 .fm1-key-row {
+  position: relative;
   display: flex;
-  align-items: flex-end;
+  align-items: stretch;
   justify-content: center;
-  gap: 1px;
+  gap: 0;
   width: 100%;
   max-width: 720px;
+  height: 96px;
+  touch-action: none;
+  user-select: none;
 }
 
 .fm1-key {
   position: relative;
   flex: 1 1 0;
-  height: 96px;
+  min-width: 0;
+  height: 100%;
   padding: 0;
   background: #e8ece9;
   border: 1px solid #101418;
   border-radius: 0 0 3px 3px;
   cursor: pointer;
+  touch-action: none;
+  user-select: none;
 }
 
 .fm1-key--black {
-  flex: 0 0 60%;
-  height: 60px;
+  position: absolute;
+  top: 0;
+  flex: none;
+  height: 60%;
   background: #1c2420;
   z-index: 1;
 }
 
+.fm1-key[aria-pressed='true'] {
+  background: #7dffb0;
+}
+
+.fm1-key--black[aria-pressed='true'] {
+  background: #2e6b48;
+}
+
 .fm1-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.fm1-buttons,
+.fm1-encoders {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -264,10 +303,20 @@ body {
 .fm1-encoder-dial {
   width: 32px;
   height: 32px;
+  padding: 0;
   background: radial-gradient(circle at 35% 35%, #3a4a40, #141b16);
   border: 1px solid #2c3a30;
   border-radius: 50%;
   cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+
+.fm1-button:focus-visible,
+.fm1-encoder-dial:focus-visible,
+.fm1-key:focus-visible {
+  outline: 2px solid #7dffb0;
+  outline-offset: 2px;
 }
 
 .fm1-encoder-label {
@@ -275,4 +324,66 @@ body {
   font-size: 9px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.fm1-app {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-height: 100vh;
+  padding: 16px 0 0;
+}
+
+.fm1-app-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.fm1-app-title {
+  margin: 0;
+  color: #7dffb0;
+  font-size: 14px;
+  letter-spacing: 0.18em;
+}
+
+.fm1-status-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+  font-size: 11px;
+  color: #a8d5b5;
+}
+
+.fm1-status-item {
+  white-space: nowrap;
+}
+
+.fm1-status-value {
+  color: #e8f5e9;
+  font-weight: 700;
+}
+
+.fm1-engine-status {
+  margin: 0;
+  padding: 0 12px;
+  color: #a8d5b5;
+  font-size: 10px;
+  text-align: center;
+}
+
+.fm1-engine-status--error {
+  color: #ffb4a8;
+}
+
+.fm1-hint {
+  margin: 0;
+  padding: 0 12px 16px;
+  color: #a8d5b5;
+  font-size: 10px;
+  text-align: center;
 }

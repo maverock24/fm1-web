@@ -1,0 +1,755 @@
+// Front-panel buttons and encoders for the FM-1 device.
+//
+// 14 buttons (research Q4): OCT- OCT+ FX SEL ENV LFO EDIT GLO HOME SAVE ARP
+// SEQ PLAY REC. 7 encoders: SELECT ALGORITHM KNOB1 KNOB2 KNOB3 KNOB4 PRESETS.
+//
+// Button behaviour:
+//   HOME / ENV / LFO / GLO / FX / ARP / SEQ  jump to that LCD page
+//   SEL                                      cycle the LCD page forward
+//   EDIT / SAVE                              save the edit buffer as a user preset
+//   OCT- / OCT+                              shift the laptop-keyboard base octave
+//   PLAY / REC                               toggle transport / record state
+// Encoder behaviour: pointer drag up/down, mouse wheel or arrow keys step the
+// value; a plain click (no drag) steps up by one. SELECT cycles the page,
+// ALGORITHM steps the patch algorithm, PRESETS steps the selected preset slot.
+//
+// KNOB1..KNOB4 per-page mapping (up = increase, down = decrease):
+//   HOME      KNOB1 master level (step 0.05)   KNOB2 feedback 0..7
+//             KNOB3 transpose -24..24          KNOB4 selected operator 0..5 (wraps)
+//   ALGORITHM KNOB1 algorithm 0..31 (wraps)    KNOB2 feedback 0..7
+//             KNOB3 selected operator 0..5     KNOB4 selected operator output 0..99
+//   ENV       selected operator: KNOB1 R1, KNOB2 L1, KNOB3 R4, KNOB4 L4 (0..99)
+//   LFO       KNOB1 speed, KNOB2 delay, KNOB3 PMD, KNOB4 AMD (0..99)
+//   FX        KNOB1 filter cutoff 0..107, KNOB2 reverb mix 0..100,
+//             KNOB3 delay mix 0..100, KNOB4 distortion gain 0..100
+//   GLO       KNOB1 master level, KNOB2 transpose -24..24,
+//             KNOB3 effect channel 1..16, KNOB4 pitch bend range 1..24
+//   ARP       KNOB1 mode (cycles ARP_MODES), KNOB2 octave 1..4,
+//             KNOB3 gate 0..100, KNOB4 tempo 20..600 (step 5)
+//   SEQ       KNOB1 bank 0..1, KNOB2 step 1 note 0..127,
+//             KNOB3 step 1 velocity 1..127, KNOB4 step 2 note 0..127
+//   PRESETS   KNOB1 preset slot 0..127 (selects and loads), KNOB2 feedback,
+//             KNOB3 transpose, KNOB4 master level
+
+import { useRef } from 'react';
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+  WheelEvent as ReactWheelEvent,
+} from 'react';
+import { ARP_MODES } from '../engine/arp.ts';
+import type { OperatorPatch, Patch } from '../engine/types.ts';
+import type { PageId, StoreAction, StoreState } from '../state/store.ts';
+import {
+  ARP_GATE_MAX,
+  ARP_GATE_MIN,
+  ARP_OCTAVE_MAX,
+  ARP_OCTAVE_MIN,
+  ARP_TEMPO_MAX,
+  ARP_TEMPO_MIN,
+  CHANNEL_MAX,
+  CHANNEL_MIN,
+  EFFECT_CUTOFF_MAX,
+  EFFECT_CUTOFF_MIN,
+  EFFECT_PARAM_MAX,
+  EFFECT_PARAM_MIN,
+  MASTER_LEVEL_MAX,
+  MASTER_LEVEL_MIN,
+  OPERATOR_COUNT,
+  PAGES,
+  PITCH_BEND_RANGE_MAX,
+  PITCH_BEND_RANGE_MIN,
+  PRESET_SLOT_COUNT,
+  SEQ_BANK_MAX,
+  SEQ_BANK_MIN,
+  SEQ_NOTE_MAX,
+  SEQ_NOTE_MIN,
+  SEQ_VELOCITY_MAX,
+  SEQ_VELOCITY_MIN,
+} from '../state/store.ts';
+
+export const BUTTON_LABELS = [
+  'OCT-',
+  'OCT+',
+  'FX',
+  'SEL',
+  'ENV',
+  'LFO',
+  'EDIT',
+  'GLO',
+  'HOME',
+  'SAVE',
+  'ARP',
+  'SEQ',
+  'PLAY',
+  'REC',
+] as const;
+
+export const ENCODER_LABELS = [
+  'SELECT',
+  'ALGORITHM',
+  'KNOB1',
+  'KNOB2',
+  'KNOB3',
+  'KNOB4',
+  'PRESETS',
+] as const;
+
+export type ButtonLabel = (typeof BUTTON_LABELS)[number];
+export type EncoderLabel = (typeof ENCODER_LABELS)[number];
+
+/** Documented per-page KNOB1..KNOB4 parameter names, in knob order. */
+export const KNOB_MAPPING: Readonly<
+  Record<PageId, readonly [string, string, string, string]>
+> = {
+  HOME: ['master level', 'feedback', 'transpose', 'selected operator'],
+  ALGORITHM: [
+    'algorithm',
+    'feedback',
+    'selected operator',
+    'selected operator output level',
+  ],
+  ENV: ['R1', 'L1', 'R4', 'L4'],
+  LFO: ['speed', 'delay', 'PMD', 'AMD'],
+  FX: ['filter cutoff', 'reverb mix', 'delay mix', 'distortion gain'],
+  GLO: ['master level', 'transpose', 'effect channel', 'pitch bend range'],
+  ARP: ['mode', 'octave', 'gate', 'tempo'],
+  SEQ: ['bank', 'step 1 note', 'step 1 velocity', 'step 2 note'],
+  PRESETS: ['preset slot', 'feedback', 'transpose', 'master level'],
+};
+
+function clampInt(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function clampNumber(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value));
+}
+
+function wrapInt(value: number, min: number, max: number): number {
+  const span = max - min + 1;
+  return ((((value - min) % span) + span) % span) + min;
+}
+
+function stepMasterLevel(current: number, delta: number): number {
+  const stepped = Math.round((current + delta * 0.05) * 100) / 100;
+  return clampNumber(stepped, MASTER_LEVEL_MIN, MASTER_LEVEL_MAX);
+}
+
+function withSelectedOperator(
+  state: StoreState,
+  update: (op: OperatorPatch) => OperatorPatch,
+): StoreAction {
+  return {
+    type: 'editPatch',
+    value: (patch: Patch): Patch => {
+      const operators = patch.operators.map((op, index) =>
+        index === state.selectedOperator ? update(op) : op,
+      ) as Patch['operators'];
+      return { ...patch, operators };
+    },
+  };
+}
+
+function knobAction(
+  page: PageId,
+  knob: number,
+  delta: number,
+  state: StoreState,
+): StoreAction | null {
+  switch (page) {
+    case 'HOME': {
+      if (knob === 0) {
+        return {
+          type: 'setSettings',
+          value: {
+            masterLevel: stepMasterLevel(
+              state.settings.masterLevel,
+              delta,
+            ),
+          },
+        };
+      }
+      if (knob === 1) {
+        return {
+          type: 'setFeedback',
+          value: clampInt(state.edit.feedback + delta, 0, 7),
+        };
+      }
+      if (knob === 2) {
+        return {
+          type: 'editPatch',
+          value: {
+            transpose: clampInt(state.edit.transpose + delta, -24, 24),
+          },
+        };
+      }
+      return {
+        type: 'selectOperator',
+        index: wrapInt(
+          state.selectedOperator + delta,
+          0,
+          OPERATOR_COUNT - 1,
+        ),
+      };
+    }
+    case 'ALGORITHM': {
+      if (knob === 0) {
+        return {
+          type: 'setAlgorithm',
+          value: wrapInt(state.edit.algorithm + delta, 0, 31),
+        };
+      }
+      if (knob === 1) {
+        return {
+          type: 'setFeedback',
+          value: clampInt(state.edit.feedback + delta, 0, 7),
+        };
+      }
+      if (knob === 2) {
+        return {
+          type: 'selectOperator',
+          index: wrapInt(
+            state.selectedOperator + delta,
+            0,
+            OPERATOR_COUNT - 1,
+          ),
+        };
+      }
+      return withSelectedOperator(state, (op) => ({
+        ...op,
+        outputLevel: clampInt(op.outputLevel + delta, 0, 99),
+      }));
+    }
+    case 'ENV': {
+      if (knob === 0) {
+        return withSelectedOperator(state, (op) => ({
+          ...op,
+          r1: clampInt(op.r1 + delta, 0, 99),
+        }));
+      }
+      if (knob === 1) {
+        return withSelectedOperator(state, (op) => ({
+          ...op,
+          l1: clampInt(op.l1 + delta, 0, 99),
+        }));
+      }
+      if (knob === 2) {
+        return withSelectedOperator(state, (op) => ({
+          ...op,
+          r4: clampInt(op.r4 + delta, 0, 99),
+        }));
+      }
+      return withSelectedOperator(state, (op) => ({
+        ...op,
+        l4: clampInt(op.l4 + delta, 0, 99),
+      }));
+    }
+    case 'LFO': {
+      const lfo = state.edit.lfo;
+      if (knob === 0) {
+        return {
+          type: 'editPatch',
+          value: (patch) => ({
+            ...patch,
+            lfo: { ...patch.lfo, speed: clampInt(lfo.speed + delta, 0, 99) },
+          }),
+        };
+      }
+      if (knob === 1) {
+        return {
+          type: 'editPatch',
+          value: (patch) => ({
+            ...patch,
+            lfo: { ...patch.lfo, delay: clampInt(lfo.delay + delta, 0, 99) },
+          }),
+        };
+      }
+      if (knob === 2) {
+        return {
+          type: 'editPatch',
+          value: (patch) => ({
+            ...patch,
+            lfo: { ...patch.lfo, pmd: clampInt(lfo.pmd + delta, 0, 99) },
+          }),
+        };
+      }
+      return {
+        type: 'editPatch',
+        value: (patch) => ({
+          ...patch,
+          lfo: { ...patch.lfo, amd: clampInt(lfo.amd + delta, 0, 99) },
+        }),
+      };
+    }
+    case 'FX': {
+      if (knob === 0) {
+        return {
+          type: 'setEffect',
+          name: 'filter',
+          value: {
+            cutoff: clampNumber(
+              state.effects.filter.cutoff + delta,
+              EFFECT_CUTOFF_MIN,
+              EFFECT_CUTOFF_MAX,
+            ),
+          },
+        };
+      }
+      if (knob === 1) {
+        return {
+          type: 'setEffect',
+          name: 'reverb',
+          value: {
+            mix: clampNumber(
+              state.effects.reverb.mix + delta,
+              EFFECT_PARAM_MIN,
+              EFFECT_PARAM_MAX,
+            ),
+          },
+        };
+      }
+      if (knob === 2) {
+        return {
+          type: 'setEffect',
+          name: 'delay',
+          value: {
+            mix: clampNumber(
+              state.effects.delay.mix + delta,
+              EFFECT_PARAM_MIN,
+              EFFECT_PARAM_MAX,
+            ),
+          },
+        };
+      }
+      return {
+        type: 'setEffect',
+        name: 'distortion',
+        value: {
+          gain: clampNumber(
+            state.effects.distortion.gain + delta,
+            EFFECT_PARAM_MIN,
+            EFFECT_PARAM_MAX,
+          ),
+        },
+      };
+    }
+    case 'GLO': {
+      if (knob === 0) {
+        return {
+          type: 'setSettings',
+          value: {
+            masterLevel: stepMasterLevel(
+              state.settings.masterLevel,
+              delta,
+            ),
+          },
+        };
+      }
+      if (knob === 1) {
+        return {
+          type: 'editPatch',
+          value: {
+            transpose: clampInt(state.edit.transpose + delta, -24, 24),
+          },
+        };
+      }
+      if (knob === 2) {
+        return {
+          type: 'setSettings',
+          value: {
+            effectChannel: clampInt(
+              state.settings.effectChannel + delta,
+              CHANNEL_MIN,
+              CHANNEL_MAX,
+            ),
+          },
+        };
+      }
+      return {
+        type: 'setSettings',
+        value: {
+          pitchBendRange: clampInt(
+            state.settings.pitchBendRange + delta,
+            PITCH_BEND_RANGE_MIN,
+            PITCH_BEND_RANGE_MAX,
+          ),
+        },
+      };
+    }
+    case 'ARP': {
+      if (knob === 0) {
+        const index = ARP_MODES.indexOf(state.settings.arp.mode);
+        const next = wrapInt(index + delta, 0, ARP_MODES.length - 1);
+        const mode = ARP_MODES[next];
+        return { type: 'setArp', value: { mode } };
+      }
+      if (knob === 1) {
+        return {
+          type: 'setArp',
+          value: {
+            octave: clampInt(
+              state.settings.arp.octave + delta,
+              ARP_OCTAVE_MIN,
+              ARP_OCTAVE_MAX,
+            ),
+          },
+        };
+      }
+      if (knob === 2) {
+        return {
+          type: 'setArp',
+          value: {
+            gate: clampInt(
+              state.settings.arp.gate + delta,
+              ARP_GATE_MIN,
+              ARP_GATE_MAX,
+            ),
+          },
+        };
+      }
+      return {
+        type: 'setArp',
+        value: {
+          tempo: clampInt(
+            state.settings.arp.tempo + delta * 5,
+            ARP_TEMPO_MIN,
+            ARP_TEMPO_MAX,
+          ),
+        },
+      };
+    }
+    case 'SEQ': {
+      const steps = state.settings.seq.steps;
+      if (knob === 0) {
+        return {
+          type: 'setSeqBank',
+          bank: clampInt(
+            state.settings.seq.bank + delta,
+            SEQ_BANK_MIN,
+            SEQ_BANK_MAX,
+          ),
+        };
+      }
+      if (knob === 1) {
+        const step = steps[0];
+        const currentNote = step.note ?? 60;
+        return {
+          type: 'setSeqStep',
+          index: 0,
+          note: clampInt(currentNote + delta, SEQ_NOTE_MIN, SEQ_NOTE_MAX),
+          velocity: step.velocity,
+        };
+      }
+      if (knob === 2) {
+        const step = steps[0];
+        return {
+          type: 'setSeqStep',
+          index: 0,
+          note: step.note,
+          velocity: clampInt(
+            step.velocity + delta,
+            SEQ_VELOCITY_MIN,
+            SEQ_VELOCITY_MAX,
+          ),
+        };
+      }
+      const step = steps[1];
+      const currentNote = step.note ?? 60;
+      return {
+        type: 'setSeqStep',
+        index: 1,
+        note: clampInt(currentNote + delta, SEQ_NOTE_MIN, SEQ_NOTE_MAX),
+        velocity: step.velocity,
+      };
+    }
+    case 'PRESETS': {
+      if (knob === 0) {
+        return {
+          type: 'selectPreset',
+          slot: wrapInt(
+            state.selectedSlot + delta,
+            0,
+            PRESET_SLOT_COUNT - 1,
+          ),
+        };
+      }
+      if (knob === 1) {
+        return {
+          type: 'setFeedback',
+          value: clampInt(state.edit.feedback + delta, 0, 7),
+        };
+      }
+      if (knob === 2) {
+        return {
+          type: 'editPatch',
+          value: {
+            transpose: clampInt(state.edit.transpose + delta, -24, 24),
+          },
+        };
+      }
+      return {
+        type: 'setSettings',
+        value: {
+          masterLevel: stepMasterLevel(state.settings.masterLevel, delta),
+        },
+      };
+    }
+  }
+}
+
+const DRAG_STEP_PX = 6;
+
+interface EncoderProps {
+  label: EncoderLabel;
+  onStep: (delta: number) => void;
+  onClick: () => void;
+}
+
+function Encoder({ label, onStep, onClick }: EncoderProps) {
+  const dragRef = useRef<{
+    pointerId: number;
+    lastY: number;
+    remainder: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressClickRef = useRef(false);
+
+  const handlePointerDown = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ): void => {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragRef.current = {
+      pointerId: event.pointerId,
+      lastY: event.clientY,
+      remainder: 0,
+      moved: false,
+    };
+    suppressClickRef.current = false;
+  };
+
+  const handlePointerMove = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+  ): void => {
+    const drag = dragRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    const dy = drag.lastY - event.clientY;
+    drag.lastY = event.clientY;
+    drag.remainder += dy;
+    const steps = Math.trunc(drag.remainder / DRAG_STEP_PX);
+    if (steps !== 0) {
+      drag.remainder -= steps * DRAG_STEP_PX;
+      drag.moved = true;
+      onStep(steps);
+    }
+  };
+
+  const endDrag = (event: ReactPointerEvent<HTMLButtonElement>): void => {
+    const drag = dragRef.current;
+    if (drag === null || drag.pointerId !== event.pointerId) return;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    suppressClickRef.current = drag.moved;
+    dragRef.current = null;
+  };
+
+  const handleClick = (): void => {
+    if (suppressClickRef.current) {
+      suppressClickRef.current = false;
+      return;
+    }
+    onClick();
+  };
+
+  const handleKeyDown = (
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ): void => {
+    if (event.key === 'ArrowUp' || event.key === 'ArrowRight') {
+      event.preventDefault();
+      onStep(1);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      onStep(-1);
+    }
+  };
+
+  const handleWheel = (event: ReactWheelEvent<HTMLButtonElement>): void => {
+    if (event.deltaY < 0) onStep(1);
+    else if (event.deltaY > 0) onStep(-1);
+  };
+
+  return (
+    <div className="fm1-encoder">
+      <button
+        type="button"
+        className="fm1-encoder-dial"
+        data-control={label}
+        aria-label={label}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onClick={handleClick}
+        onKeyDown={handleKeyDown}
+        onWheel={handleWheel}
+      />
+      <span className="fm1-encoder-label" aria-hidden="true">
+        {label}
+      </span>
+    </div>
+  );
+}
+
+export interface ControlsProps {
+  state: StoreState;
+  dispatch: (action: StoreAction) => void;
+  onOctaveShift: (delta: number) => void;
+  playing?: boolean;
+  recording?: boolean;
+  onTogglePlay?: () => void;
+  onToggleRecord?: () => void;
+}
+
+export function Controls({
+  state,
+  dispatch,
+  onOctaveShift,
+  playing = false,
+  recording = false,
+  onTogglePlay,
+  onToggleRecord,
+}: ControlsProps) {
+  const stepPage = (delta: number): void => {
+    const index = PAGES.indexOf(state.page);
+    const nextIndex =
+      (((index + delta) % PAGES.length) + PAGES.length) % PAGES.length;
+    dispatch({ type: 'setPage', page: PAGES[nextIndex] });
+  };
+
+  const stepAlgorithm = (delta: number): void => {
+    dispatch({
+      type: 'setAlgorithm',
+      value: wrapInt(state.edit.algorithm + delta, 0, 31),
+    });
+  };
+
+  const stepPreset = (delta: number): void => {
+    dispatch({
+      type: 'selectPreset',
+      slot: wrapInt(
+        state.selectedSlot + delta,
+        0,
+        PRESET_SLOT_COUNT - 1,
+      ),
+    });
+  };
+
+  const stepKnob = (knob: number, delta: number): void => {
+    const action = knobAction(state.page, knob, delta, state);
+    if (action !== null) dispatch(action);
+  };
+
+  const handleButton = (label: ButtonLabel): void => {
+    switch (label) {
+      case 'OCT-':
+        onOctaveShift(-1);
+        break;
+      case 'OCT+':
+        onOctaveShift(1);
+        break;
+      case 'FX':
+      case 'ENV':
+      case 'LFO':
+      case 'GLO':
+      case 'HOME':
+      case 'ARP':
+      case 'SEQ':
+        dispatch({ type: 'setPage', page: label });
+        break;
+      case 'SEL':
+        stepPage(1);
+        break;
+      case 'EDIT':
+      case 'SAVE':
+        dispatch({ type: 'saveUserPreset' });
+        break;
+      case 'PLAY':
+        onTogglePlay?.();
+        break;
+      case 'REC':
+        onToggleRecord?.();
+        break;
+    }
+  };
+
+  return (
+    <div className="fm1-controls">
+      <div className="fm1-buttons">
+        {BUTTON_LABELS.map((label) => {
+          const pressed =
+            label === 'PLAY' ? playing : label === 'REC' ? recording : null;
+          const className =
+            pressed === true ? 'fm1-button fm1-button--active' : 'fm1-button';
+          return (
+            <button
+              key={label}
+              type="button"
+              className={className}
+              data-control={label}
+              aria-label={label}
+              aria-pressed={pressed === null ? undefined : pressed}
+              onClick={() => handleButton(label)}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+      <div className="fm1-encoders">
+        <Encoder
+          label="SELECT"
+          onStep={stepPage}
+          onClick={() => stepPage(1)}
+        />
+        <Encoder
+          label="ALGORITHM"
+          onStep={stepAlgorithm}
+          onClick={() => {
+            dispatch({ type: 'setPage', page: 'ALGORITHM' });
+            stepAlgorithm(1);
+          }}
+        />
+        <Encoder
+          label="KNOB1"
+          onStep={(delta) => stepKnob(0, delta)}
+          onClick={() => stepKnob(0, 1)}
+        />
+        <Encoder
+          label="KNOB2"
+          onStep={(delta) => stepKnob(1, delta)}
+          onClick={() => stepKnob(1, 1)}
+        />
+        <Encoder
+          label="KNOB3"
+          onStep={(delta) => stepKnob(2, delta)}
+          onClick={() => stepKnob(2, 1)}
+        />
+        <Encoder
+          label="KNOB4"
+          onStep={(delta) => stepKnob(3, delta)}
+          onClick={() => stepKnob(3, 1)}
+        />
+        <Encoder
+          label="PRESETS"
+          onStep={stepPreset}
+          onClick={() => {
+            dispatch({ type: 'setPage', page: 'PRESETS' });
+            stepPreset(1);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
