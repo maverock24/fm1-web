@@ -4,10 +4,17 @@
 
 import type { PageId, StoreState } from '../state/store.ts';
 import { AlgorithmPage } from './pages/AlgorithmPage.tsx';
+import { EnvPage } from './pages/EnvPage.tsx';
+import { FxPage } from './pages/FxPage.tsx';
+import { GloPage } from './pages/GloPage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
+import { LfoPage } from './pages/LfoPage.tsx';
 
 /** Pages still waiting for their own slice. */
-type PlaceholderPageId = Exclude<PageId, 'HOME' | 'ALGORITHM'>;
+type PlaceholderPageId = Exclude<
+  PageId,
+  'HOME' | 'ALGORITHM' | 'ENV' | 'LFO' | 'FX' | 'GLO'
+>;
 
 export interface LcdProps {
   page: PageId;
@@ -44,9 +51,13 @@ function renderPage(
     case 'ALGORITHM':
       return <AlgorithmPage state={state} />;
     case 'ENV':
+      return <EnvPage state={state} />;
     case 'LFO':
+      return <LfoPage state={state} />;
     case 'FX':
+      return <FxPage state={state} />;
     case 'GLO':
+      return <GloPage state={state} />;
     case 'ARP':
     case 'SEQ':
     case 'PRESETS':
