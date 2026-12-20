@@ -12,20 +12,51 @@ import {
 } from 'react';
 import type { Engine } from './audio/engine.ts';
 import { createEngine } from './audio/engine.ts';
+import { micSupport } from './audio/mic.ts';
+import { loadSampleKit } from './audio/sampleBank.ts';
+import { DRUM_KITS } from './engine/drums.ts';
 import { applyMidiAction } from './midi/apply.ts';
 import { parseMidi } from './midi/midi.ts';
 import type { MidiMessageHandler } from './midi/midi.ts';
 import { MidiPanel } from './midi/MidiPanel.tsx';
+import {
+  kitPadForStateNote,
+  recordingSampleId,
+} from './state/kitRouting.ts';
 import { loadState, saveState } from './state/persistence.ts';
 import type { StorageLike } from './state/persistence.ts';
-import { createInitialState, createStore } from './state/store.ts';
+import { createSampleStore } from './state/samples.ts';
+import type { SampleStore } from './state/samples.ts';
+import {
+  createInitialState,
+  createStore,
+  kitPatchForState,
+} from './state/store.ts';
 import type { StoreState } from './state/store.ts';
 import { Device } from './ui/Device.tsx';
 import { noteName } from './ui/Keys.tsx';
+import { MicPanel } from './ui/MicPanel.tsx';
+import type { MicRecordedTake } from './ui/MicPanel.tsx';
 
 const KEYBOARD_OCTAVE_MIN = 0;
 const KEYBOARD_OCTAVE_MAX = 8;
 const DEFAULT_KEYBOARD_OCTAVE = 4;
+/** Decode/playback rate for the 44.1 kHz WAV sample kits and mic takes. */
+const SAMPLE_RATE = 44100;
+
+let takeCounter = 0;
+
+function nextTakeIdentity(): { id: string; name: string } {
+  takeCounter += 1;
+  return {
+    id: `t-${Date.now().toString(36)}-${takeCounter}`,
+    name: `Take ${takeCounter}`,
+  };
+}
+
+function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
 
 type EngineStatus = 'idle' | 'starting' | 'running' | 'error';
 
@@ -43,7 +74,18 @@ function persistedChanged(prev: StoreState, next: StoreState): boolean {
     prev.edit !== next.edit ||
     prev.userPresets !== next.userPresets ||
     prev.settings !== next.settings ||
-    prev.effects !== next.effects
+    prev.effects !== next.effects ||
+    prev.kit !== next.kit ||
+    prev.recordings !== next.recordings
+  );
+}
+
+function kitChanged(prev: StoreState, next: StoreState): boolean {
+  return (
+    prev.kit.on !== next.kit.on ||
+    prev.kit.activeKitId !== next.kit.activeKitId ||
+    prev.kit.overrides !== next.kit.overrides ||
+    prev.recordings !== next.recordings
   );
 }
 
@@ -99,10 +141,112 @@ export default function App() {
   const [engineStatus, setEngineStatus] = useState<EngineStatus>('idle');
   const [engineError, setEngineError] = useState('');
   const [engineVoices, setEngineVoices] = useState<number | null>(null);
+  const [sampleStore, setSampleStore] = useState<SampleStore | null>(null);
+  const [kitError, setKitError] = useState('');
+  const [micSaveError, setMicSaveError] = useState('');
+  const [micSupported] = useState<boolean>(() => micSupport());
   const engineRunningRef = useRef(false);
   const engineStartingRef = useRef(false);
+  const sampleStorePromiseRef = useRef<Promise<SampleStore> | null>(null);
+  const loadedSamplesRef = useRef<Set<string>>(new Set());
+  const kitSyncRevRef = useRef(0);
+  const latestRecordingIdRef = useRef<string | null>(null);
 
   useEffect(() => engine.onVoices(setEngineVoices), [engine]);
+
+  const ensureSampleStore = useCallback((): Promise<SampleStore> => {
+    let pending = sampleStorePromiseRef.current;
+    if (pending === null) {
+      pending = createSampleStore().then((opened) => {
+        setSampleStore(opened);
+        return opened;
+      });
+      sampleStorePromiseRef.current = pending;
+    }
+    return pending;
+  }, []);
+
+  useEffect(() => {
+    void ensureSampleStore();
+  }, [ensureSampleStore]);
+
+  const hasSample = useCallback(
+    (sampleId: string): boolean => loadedSamplesRef.current.has(sampleId),
+    [],
+  );
+
+  const syncKit = useCallback(async (): Promise<void> => {
+    const rev = ++kitSyncRevRef.current;
+    let pcmStore: SampleStore;
+    try {
+      pcmStore = await ensureSampleStore();
+    } catch (err: unknown) {
+      if (rev === kitSyncRevRef.current) setKitError(errorText(err));
+      return;
+    }
+    if (rev !== kitSyncRevRef.current) return;
+    const stateNow = store.getState();
+    if (!stateNow.kit.on) {
+      setKitError('');
+      engine.setKit(null);
+      return;
+    }
+    for (const recording of stateNow.recordings) {
+      const sampleId = recordingSampleId(recording.id);
+      if (loadedSamplesRef.current.has(sampleId)) continue;
+      let pcm: Float32Array | null = null;
+      try {
+        pcm = await pcmStore.load(recording.id);
+      } catch {
+        pcm = null;
+      }
+      if (rev !== kitSyncRevRef.current) return;
+      if (pcm !== null && pcm.length > 0) {
+        engine.uploadSample(sampleId, pcm.slice(), recording.sampleRate);
+        loadedSamplesRef.current.add(sampleId);
+      }
+    }
+    const kit =
+      DRUM_KITS.find((candidate) => candidate.id === stateNow.kit.activeKitId) ??
+      DRUM_KITS[0];
+    let kitLoadError: string | null = null;
+    if (kit.kind === 'sample') {
+      try {
+        await loadSampleKit(engine, kit.id, { sampleRate: SAMPLE_RATE });
+        if (rev !== kitSyncRevRef.current) return;
+        for (const pad of kit.pads) {
+          if (pad.kind === 'sample') {
+            loadedSamplesRef.current.add(pad.sampleId);
+          }
+        }
+      } catch (err: unknown) {
+        kitLoadError = errorText(err);
+      }
+    }
+    if (rev !== kitSyncRevRef.current) return;
+    setKitError(kitLoadError ?? '');
+    const latest = store.getState();
+    if (!latest.kit.on) {
+      engine.setKit(null);
+      return;
+    }
+    engine.setKit(kitPatchForState(latest, hasSample));
+  }, [engine, store, ensureSampleStore, hasSample]);
+
+  const playNote = useCallback(
+    (note: number, velocity: number): void => {
+      const current = store.getState();
+      if (current.kit.on) {
+        const pad = kitPadForStateNote(current, note, hasSample);
+        if (pad !== null && pad.kind === 'sample') {
+          engine.playSample(pad.sampleId, velocity, pad.gain);
+          return;
+        }
+      }
+      engine.noteOn(note, velocity);
+    },
+    [engine, store, hasSample],
+  );
 
   const ensureEngine = useCallback((): void => {
     if (engineRunningRef.current || engineStartingRef.current) return;
@@ -110,10 +254,9 @@ export default function App() {
     setEngineStatus('starting');
     void engine
       .start()
-      .then(() => {
+      .then(async () => {
         engineStartingRef.current = false;
         engineRunningRef.current = true;
-        setEngineStatus('running');
         const current = store.getState();
         engine.setPatch(current.edit);
         engine.setEffects(current.effects);
@@ -121,17 +264,21 @@ export default function App() {
         engine.setSeq(current.settings.seq);
         engine.send({ type: 'setMaster', level: current.settings.masterLevel });
         engine.transport(current.transport.playing);
+        // Upload kit samples and send setKit before replaying held notes so
+        // a pad pressed as the first gesture plays the right sound.
+        await syncKit();
+        setEngineStatus('running');
         for (const [note, velocity] of heldRef.current) {
-          engine.noteOn(note, velocity);
+          playNote(note, velocity);
         }
       })
       .catch((err: unknown) => {
         engineStartingRef.current = false;
         engineRunningRef.current = false;
         setEngineStatus('error');
-        setEngineError(err instanceof Error ? err.message : String(err));
+        setEngineError(errorText(err));
       });
-  }, [engine, store]);
+  }, [engine, playNote, store, syncKit]);
 
   const handleNoteOn = useCallback(
     (note: number, velocity: number): void => {
@@ -149,9 +296,9 @@ export default function App() {
         sustainedRef.current = nextSustained;
         setSustainedNotes(new Set(nextSustained));
       }
-      engine.noteOn(note, velocity);
+      playNote(note, velocity);
     },
-    [engine, ensureEngine, store],
+    [ensureEngine, playNote, store],
   );
 
   // A note released while sustain (CC64) is on stays counted until the pedal
@@ -241,16 +388,78 @@ export default function App() {
     engine.transport(store.getState().transport.playing);
   }, [engine, ensureEngine, store]);
 
+  const handleMicRecorded = useCallback(
+    (take: MicRecordedTake): void => {
+      const sampleRate = take.sampleRate > 0 ? take.sampleRate : SAMPLE_RATE;
+      const frames = take.pcm.length;
+      const identity = nextTakeIdentity();
+      latestRecordingIdRef.current = identity.id;
+      setMicSaveError('');
+      store.dispatch({
+        type: 'addRecording',
+        recording: {
+          id: identity.id,
+          name: identity.name,
+          sampleRate,
+          durationMs: Math.round((frames / sampleRate) * 1000),
+          frames,
+        },
+      });
+      const sampleId = recordingSampleId(identity.id);
+      const uploadNow = (): void => {
+        if (loadedSamplesRef.current.has(sampleId)) return;
+        if (!engineRunningRef.current) return;
+        engine.uploadSample(sampleId, take.pcm.slice(), sampleRate);
+        loadedSamplesRef.current.add(sampleId);
+        void syncKit();
+      };
+      uploadNow();
+      void ensureSampleStore()
+        .then(async (pcmStore) => {
+          await pcmStore.save(identity.id, {
+            name: identity.name,
+            sampleRate,
+            pcm: take.pcm,
+          });
+          uploadNow();
+        })
+        .catch((err: unknown) => {
+          setMicSaveError(errorText(err));
+        });
+    },
+    [engine, ensureSampleStore, store, syncKit],
+  );
+
+  const handleMicAssign = useCallback(
+    (padIndex: number): void => {
+      const recordingId = latestRecordingIdRef.current;
+      if (recordingId === null) return;
+      const current = store.getState();
+      store.dispatch({
+        type: 'assignRecording',
+        recordingId,
+        kitId: current.kit.activeKitId,
+        padIndex,
+      });
+    },
+    [store],
+  );
+
   useEffect(() => {
     let prev = store.getState();
     return store.subscribe((next) => {
       if (storage !== null && persistedChanged(prev, next)) {
         saveState(storage, next);
       }
-      if (engineRunningRef.current) syncEngine(engine, prev, next);
+      if (engineRunningRef.current) {
+        syncEngine(engine, prev, next);
+        // Re-send the kit patch on every kit, override or recording change;
+        // sampled kits load their 16 WAVs once through sampleBank.
+        if (kitChanged(prev, next)) void syncKit();
+      }
       prev = next;
     });
-  }, [store, engine, storage]);
+  }, [store, engine, storage, syncKit]);
 
   // Once the realtime worklet is running, show the engine's own active-voice
   // count from its { type: 'voices', count } reports. Before the engine starts,
@@ -264,6 +473,16 @@ export default function App() {
 
   const lastNoteLabel = lastNote === null ? '--' : noteName(lastNote);
   const bendLabel = formatBend(lastBend);
+  const activeKit =
+    DRUM_KITS.find((kit) => kit.id === state.kit.activeKitId) ?? DRUM_KITS[0];
+  const micStoreLabel =
+    !micSupported
+      ? 'unsupported'
+      : sampleStore === null
+        ? 'starting'
+        : sampleStore.persistent
+          ? 'IndexedDB'
+          : 'memory';
 
   const statusText =
     engineStatus === 'running'
@@ -309,6 +528,18 @@ export default function App() {
               {bendLabel}
             </span>
           </span>
+          <span className="fm1-status-item">
+            Kit{' '}
+            <span className="fm1-status-value" data-status="kit">
+              {state.kit.on ? activeKit.label : 'off'}
+            </span>
+          </span>
+          <span className="fm1-status-item">
+            Mic{' '}
+            <span className="fm1-status-value" data-status="mic">
+              {micStoreLabel}
+            </span>
+          </span>
         </div>
         <p
           className={
@@ -321,6 +552,24 @@ export default function App() {
         >
           {statusText}
         </p>
+        {kitError !== '' && (
+          <p
+            className="fm1-engine-status fm1-engine-status--error"
+            data-kit-error="true"
+            role="alert"
+          >
+            Kit samples unavailable: {kitError}
+          </p>
+        )}
+        {micSaveError !== '' && (
+          <p
+            className="fm1-engine-status fm1-engine-status--error"
+            data-mic-save-error="true"
+            role="alert"
+          >
+            Recording could not be saved: {micSaveError}
+          </p>
+        )}
       </header>
       <Device
         state={state}
@@ -335,6 +584,13 @@ export default function App() {
         onTogglePlay={handleTogglePlay}
       />
       <MidiPanel onMessage={handleMidiMessage} />
+      <MicPanel
+        support={micSupported}
+        padIndex={state.kit.padIndex}
+        persistent={sampleStore === null ? true : sampleStore.persistent}
+        onRecorded={handleMicRecorded}
+        onAssign={handleMicAssign}
+      />
       <p className="fm1-hint" data-hint="keyboard">
         Laptop keys: Z-M (lower) and Q-P (upper) rows play; OCT- or OCT+ shift
         the base octave (currently C{octave}).
