@@ -57,6 +57,8 @@ import {
   EFFECT_CUTOFF_MIN,
   EFFECT_PARAM_MAX,
   EFFECT_PARAM_MIN,
+  KIT_PAD_MAX,
+  KIT_PAD_MIN,
   MASTER_LEVEL_MAX,
   MASTER_LEVEL_MIN,
   OPERATOR_COUNT,
@@ -118,6 +120,7 @@ export const KNOB_MAPPING: Readonly<
   FX: ['filter cutoff', 'reverb mix', 'delay mix', 'distortion gain'],
   GLO: ['master level', 'transpose', 'effect channel', 'pitch bend range'],
   ARP: ['mode', 'octave', 'gate', 'tempo'],
+  KIT: ['kit', 'kit on/off', 'pad', 'source'],
   SEQ: ['bank', 'cursor step', 'cursor note', 'cursor velocity'],
   PRESETS: ['bank', 'slot', 'feedback', 'transpose'],
 };
@@ -509,6 +512,9 @@ function knobAction(
       }
       return null;
     }
+    case 'KIT':
+      // S17 wires the KIT knob actions.
+      return null;
   }
 }
 
@@ -656,6 +662,9 @@ function knobRange(page: PageId, knob: number, state: StoreState): EncoderRange 
       if (knob === 2) return { value: state.edit.feedback, min: 0, max: 7 };
       return { value: state.edit.transpose, min: -24, max: 24 };
     }
+    case 'KIT':
+      // S17 wires the KIT knob ranges.
+      return { value: state.kit.padIndex, min: KIT_PAD_MIN, max: KIT_PAD_MAX };
   }
 }
 

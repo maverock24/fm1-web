@@ -31,7 +31,7 @@ import { clampPatch, defaultPatch } from '../engine/patch.ts';
 import { PRESETS } from '../engine/presets/index.ts';
 import type { SampleMeta } from './samples.ts';
 
-/** The nine LCD pages. */
+/** The ten LCD pages. */
 export type PageId =
   | 'HOME'
   | 'ALGORITHM'
@@ -40,6 +40,7 @@ export type PageId =
   | 'FX'
   | 'GLO'
   | 'ARP'
+  | 'KIT'
   | 'SEQ'
   | 'PRESETS';
 
@@ -52,6 +53,7 @@ export const PAGES: readonly PageId[] = [
   'FX',
   'GLO',
   'ARP',
+  'KIT',
   'SEQ',
   'PRESETS',
 ];

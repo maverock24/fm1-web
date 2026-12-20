@@ -3,10 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Lcd } from '../Lcd.tsx';
 import { FxPage } from './FxPage.tsx';
 import type { PageId, StoreState } from '../../state/store.ts';
-import { createInitialState } from '../../state/store.ts';
+import { createInitialState, PAGES } from '../../state/store.ts';
 import type { EffectsPatch, OperatorPatch } from '../../engine/types.ts';
 import { SEQ_STEPS } from '../../engine/seq.ts';
 import { PRESETS } from '../../engine/presets/index.ts';
+import { DRUM_KITS } from '../../engine/drums.ts';
 
 function stubState(
   page: PageId,
@@ -528,5 +529,85 @@ describe('Lcd PRESETS page', () => {
     expect(html).toContain(
       'data-slot-index="33" data-selected="true"',
     );
+  });
+});
+
+describe('Lcd KIT page', () => {
+  it('appears in PAGES right after ARP', () => {
+    expect(PAGES).toContain('KIT');
+    expect(PAGES.indexOf('KIT')).toBe(PAGES.indexOf('ARP') + 1);
+    expect(PAGES.indexOf('SEQ')).toBe(PAGES.indexOf('KIT') + 1);
+  });
+
+  it('lists the six kits and all 16 pad names for an FM kit', () => {
+    const base = createInitialState();
+    const state = stubState('KIT', {}, {
+      kit: { ...base.kit, on: true, activeKitId: 'fm-electro', padIndex: 0 },
+    });
+    const html = renderToStaticMarkup(<Lcd page="KIT" state={state} />);
+    expect(html).toContain('data-page="KIT"');
+    expect(html).toContain('data-kit="fm-electro"');
+    expect(html).toContain('data-kit-on="true"');
+    expect(html).toContain('data-field="kitOn">ON<');
+    expect(html).toContain('data-field="kit">FM Electro<');
+    expect(html).toContain('data-field="kitKind">FM<');
+    expect(html).toContain('data-kit-count="6"');
+    expect(html.split('data-kit-entry="').length - 1).toBe(DRUM_KITS.length);
+    for (const kit of DRUM_KITS) {
+      expect(html).toContain(`>${kit.label}<`);
+    }
+    expect(html).toContain('data-kit-entry="fm-electro" data-active="true"');
+    expect(html).toContain('data-kit-entry="world" data-active="false"');
+    expect(html.split('data-pad-index="').length - 1).toBe(16);
+    for (const pad of DRUM_KITS[0].pads) {
+      expect(html).toContain(`>${pad.label}<`);
+    }
+    expect(html).toContain('data-source="fm"');
+  });
+
+  it('marks the selected pad and shows the OFF badge when kit mode is off', () => {
+    const base = createInitialState();
+    const state = stubState('KIT', {}, {
+      kit: { ...base.kit, on: false, activeKitId: 'beat', padIndex: 5 },
+    });
+    const html = renderToStaticMarkup(<Lcd page="KIT" state={state} />);
+    expect(html).toContain('data-kit-on="false"');
+    expect(html).toContain('data-field="kitOn">OFF<');
+    expect(html).toContain('data-field="kit">Beat<');
+    expect(html).toContain('data-field="kitKind">Sampled<');
+    expect(html).toContain(
+      'data-pad="5" data-pad-index="5" data-pad-selected="true"',
+    );
+    expect(html).toContain(
+      'data-pad="0" data-pad-index="0" data-pad-selected="false"',
+    );
+    expect(html).toContain('data-source="sample"');
+  });
+
+  it('marks a pad assigned a recorded sample with MIC', () => {
+    const base = createInitialState();
+    const state = stubState('KIT', {}, {
+      kit: {
+        ...base.kit,
+        on: true,
+        activeKitId: 'fm-electro',
+        padIndex: 2,
+        overrides: [
+          { kitId: 'fm-electro', padIndex: 2, recordingId: 'rec-1', gain: 1 },
+        ],
+      },
+      recordings: [
+        { id: 'rec-1', name: 'My take', sampleRate: 48000, durationMs: 500, frames: 24000 },
+      ],
+    });
+    const html = renderToStaticMarkup(<Lcd page="KIT" state={state} />);
+    expect(html).toContain(
+      'data-pad="2" data-pad-index="2" data-pad-selected="true" data-source="mic"',
+    );
+    expect(html).toContain('data-marker="mic">MIC<');
+    expect(html.split('data-marker="mic"').length - 1).toBe(1);
+    expect(
+      html.match(/data-pad="1" data-pad-index="1"[^>]*data-source="fm"/),
+    ).not.toBeNull();
   });
 });

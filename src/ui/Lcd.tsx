@@ -8,6 +8,7 @@ import { EnvPage } from './pages/EnvPage.tsx';
 import { FxPage } from './pages/FxPage.tsx';
 import { GloPage } from './pages/GloPage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
+import { KitPage } from './pages/KitPage.tsx';
 import { LfoPage } from './pages/LfoPage.tsx';
 import { PresetsPage } from './pages/PresetsPage.tsx';
 import { SeqPage } from './pages/SeqPage.tsx';
@@ -44,6 +45,8 @@ function renderPage(
       return <GloPage state={state} />;
     case 'ARP':
       return <ArpPage state={state} />;
+    case 'KIT':
+      return <KitPage state={state} />;
     case 'SEQ':
       return <SeqPage state={state} />;
     case 'PRESETS':
