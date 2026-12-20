@@ -63,7 +63,17 @@ export async function renderOffline(
   const initial: WorkletMessage = { type: 'patch', patch, frame: 0 };
   node.port.postMessage(initial);
   for (const event of events) node.port.postMessage(event);
-  const buffer = await ctx.startRendering();
+  // Port messages are dispatched on the audio worklet thread. Chromium can
+  // render a short OfflineAudioContext to completion before that thread has
+  // processed messages posted just before startRendering, which yields a
+  // silent buffer. Suspend at frame 0, yield so the worklet thread drains its
+  // port queue, then resume.
+  const suspended = ctx.suspend(0);
+  const rendering = ctx.startRendering();
+  await suspended;
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  await ctx.resume();
+  const buffer = await rendering;
   return {
     left: buffer.getChannelData(0),
     right: buffer.getChannelData(1),
