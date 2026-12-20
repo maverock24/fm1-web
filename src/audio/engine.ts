@@ -9,6 +9,7 @@ import type {
   ArpPatch,
   EffectsPatch,
   EngineEvent,
+  KitPatch,
   Patch,
   SeqPatch,
 } from '../engine/types.ts';
@@ -35,6 +36,10 @@ export interface Engine {
   setEffects(effects: EffectsPatch): void;
   setArp(arp: ArpPatch): void;
   setSeq(seq: SeqPatch): void;
+  setKit(kit: KitPatch | null): void;
+  /** Upload PCM to the worklet; transfers `pcm.buffer`, detaching the sender. */
+  uploadSample(id: string, pcm: Float32Array, sampleRate: number): void;
+  playSample(id: string, velocity: number, gain?: number): void;
   transport(running: boolean): void;
   pitchBend(semitones: number): void;
   modWheel(value: number): void;
@@ -77,6 +82,19 @@ function waitForAck(
   });
 }
 
+function toWorkletMessage(event: EngineEvent): WorkletMessage {
+  switch (event.type) {
+    case 'setPatch':
+      return { type: 'patch', patch: event.patch, frame: event.frame };
+    case 'setEffects':
+      return { type: 'fx', effects: event.effects, frame: event.frame };
+    case 'setKit':
+      return { type: 'kit', kit: event.kit, frame: event.frame };
+    default:
+      return event;
+  }
+}
+
 export async function renderOffline(
   patch: Patch,
   events: readonly EngineEvent[],
@@ -99,7 +117,16 @@ export async function renderOffline(
   const ack = waitForAck(node, SYNC_ID, SYNC_TIMEOUT_MS);
   const initial: WorkletMessage = { type: 'patch', patch, frame: 0 };
   node.port.postMessage(initial);
-  for (const event of events) node.port.postMessage(event);
+  // Events are posted before the sync request so the ack proves the sample
+  // loads, kit changes and plays are queued ahead of the first render block.
+  // A `sampleLoad` transfers `pcm.buffer`, which detaches the sender's view;
+  // callers that keep using the PCM must pass a copy.
+  for (const event of events) {
+    node.port.postMessage(
+      toWorkletMessage(event),
+      event.type === 'sampleLoad' ? [event.pcm.buffer as ArrayBuffer] : [],
+    );
+  }
   node.port.postMessage({ type: 'sync', id: SYNC_ID });
   const suspended = ctx.suspend(0);
   const rendering = ctx.startRendering();
@@ -126,8 +153,13 @@ export function createEngine(): Engine {
   let loadedModuleUrl: string | null = null;
   const voiceListeners = new Set<(count: number) => void>();
 
-  const send = (message: WorkletMessage): void => {
-    node?.port.postMessage(message);
+  const send = (message: WorkletMessage, transfer?: Transferable[]): void => {
+    if (node === null) return;
+    if (transfer !== undefined && transfer.length > 0) {
+      node.port.postMessage(message, transfer);
+    } else {
+      node.port.postMessage(message);
+    }
   };
 
   const onVoices = (listener: (count: number) => void): (() => void) => {
@@ -185,6 +217,13 @@ export function createEngine(): Engine {
     setEffects: (effects) => send({ type: 'fx', effects }),
     setArp: (arp) => send({ type: 'arp', arp }),
     setSeq: (seq) => send({ type: 'seq', seq }),
+    setKit: (kit) => send({ type: 'kit', kit }),
+    uploadSample: (id, pcm, sampleRate) =>
+      send({ type: 'sampleLoad', id, pcm, sampleRate }, [
+        pcm.buffer as ArrayBuffer,
+      ]),
+    playSample: (id, velocity, gain) =>
+      send({ type: 'samplePlay', id, velocity, gain }),
     transport: (running) => send({ type: 'transport', running }),
     pitchBend: (semitones) => send({ type: 'pitchBend', semitones }),
     modWheel: (value) => send({ type: 'modWheel', value }),

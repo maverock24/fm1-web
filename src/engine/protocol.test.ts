@@ -143,6 +143,95 @@ describe('MessageQueue', () => {
     expect(due[0].message.type).toBe('noteOn');
   });
 
+  it('accepts kit, sampleLoad and samplePlay messages and sorts them by frame', () => {
+    const queue = new MessageQueue();
+    const kit: WorkletMessage = {
+      type: 'kit',
+      kit: {
+        on: true,
+        id: 'beat',
+        pads: [
+          { index: 0, label: 'Kick', kind: 'sample', sampleId: 'p00', gain: 1 },
+        ],
+      },
+      frame: 30,
+    };
+    queue.push({ type: 'samplePlay', id: 'p00', velocity: 100, frame: 20 });
+    queue.push({
+      type: 'sampleLoad',
+      id: 'p00',
+      pcm: new Float32Array([0.5, -0.5]),
+      sampleRate: 44100,
+      frame: 10,
+    });
+    queue.push(kit);
+
+    const due = queue.drain(0, 128);
+    expect(due.map((item) => item.frame)).toEqual([10, 20, 30]);
+    expect(due.map((item) => item.message.type)).toEqual([
+      'sampleLoad',
+      'samplePlay',
+      'kit',
+    ]);
+    expect(queue.length).toBe(0);
+  });
+
+  it('drains sampleLoad then samplePlay in insertion order at the same frame', () => {
+    const queue = new MessageQueue();
+    queue.push({
+      type: 'sampleLoad',
+      id: 'p00',
+      pcm: new Float32Array([0.25, -0.25]),
+      sampleRate: 48000,
+      frame: 0,
+    });
+    queue.push({ type: 'samplePlay', id: 'p00', velocity: 127, frame: 0 });
+    queue.push({ type: 'kit', kit: null, frame: 0 });
+
+    const due = queue.drain(0, 128);
+    expect(due.map((item) => item.message.type)).toEqual([
+      'sampleLoad',
+      'samplePlay',
+      'kit',
+    ]);
+    expect(queue.length).toBe(0);
+  });
+
+  it('keeps a transferred sample buffer and the following messages intact', () => {
+    const sender = new Float32Array([0.5, -0.25, 0.125]);
+    const message: WorkletMessage = {
+      type: 'sampleLoad',
+      id: 'p00',
+      pcm: sender,
+      sampleRate: 44100,
+      frame: 0,
+    };
+    const received = structuredClone(message, {
+      transfer: [sender.buffer as ArrayBuffer],
+    });
+    expect(sender.byteLength).toBe(0);
+
+    const queue = new MessageQueue();
+    queue.push(received);
+    queue.push({ type: 'samplePlay', id: 'p00', velocity: 127, frame: 0 });
+    queue.push({ type: 'sync', id: 21 });
+    expect(syncReply({ type: 'sync', id: 21 })).toEqual({ type: 'ack', id: 21 });
+    queue.push({ type: 'kit', kit: null, frame: 0 });
+
+    const due = queue.drain(0, 128);
+    expect(due.map((item) => item.message.type)).toEqual([
+      'sampleLoad',
+      'samplePlay',
+      'kit',
+    ]);
+    const load = due[0].message;
+    expect(load.type).toBe('sampleLoad');
+    if (load.type === 'sampleLoad') {
+      expect(Array.from(load.pcm)).toEqual([0.5, -0.25, 0.125]);
+    }
+    expect(queue.length).toBe(0);
+  });
+
   it('treats a missing frame as the given now frame', () => {
     const queue = new MessageQueue();
     queue.push({ type: 'noteOn', note: 60, velocity: 100 }, 1024);

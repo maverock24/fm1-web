@@ -2,7 +2,13 @@
 // plus the frame-ordered queue that hands due messages to a render block.
 // Pure TypeScript: no Web Audio, no DOM, no Math.random.
 
-import type { ArpPatch, EffectsPatch, Patch, SeqPatch } from './types.ts';
+import type {
+  ArpPatch,
+  EffectsPatch,
+  KitPatch,
+  Patch,
+  SeqPatch,
+} from './types.ts';
 
 /** Handshake request that the worklet answers directly on its port. */
 export interface SyncMessage {
@@ -43,6 +49,21 @@ export type WorkletMessage =
   | { type: 'modWheel'; value: number; frame?: number }
   | { type: 'transport'; running: boolean; frame?: number }
   | { type: 'setMaster'; level: number; frame?: number }
+  | { type: 'kit'; kit: KitPatch | null; frame?: number }
+  | {
+      type: 'sampleLoad';
+      id: string;
+      pcm: Float32Array;
+      sampleRate: number;
+      frame?: number;
+    }
+  | {
+      type: 'samplePlay';
+      id: string;
+      velocity: number;
+      gain?: number;
+      frame?: number;
+    }
   | SyncMessage;
 
 /** A protocol message with a required frame deadline. */
@@ -67,6 +88,9 @@ const MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'modWheel',
   'transport',
   'setMaster',
+  'kit',
+  'sampleLoad',
+  'samplePlay',
 ]);
 
 /** True when `raw` is a worklet sync request. */

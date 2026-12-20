@@ -91,6 +91,27 @@ function applyMessage(kernel: Kernel, item: QueuedMessage): void {
     case 'setMaster':
       kernel.setMasterLevel(message.level);
       break;
+    case 'kit':
+      kernel.handleEvent({ type: 'setKit', frame, kit: message.kit });
+      break;
+    case 'sampleLoad':
+      kernel.handleEvent({
+        type: 'sampleLoad',
+        frame,
+        id: message.id,
+        pcm: message.pcm,
+        sampleRate: message.sampleRate,
+      });
+      break;
+    case 'samplePlay':
+      kernel.handleEvent({
+        type: 'samplePlay',
+        frame,
+        id: message.id,
+        velocity: message.velocity,
+        gain: message.gain,
+      });
+      break;
   }
 }
 
