@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { OperatorPatch, Patch } from '../engine/types.ts';
 import { PRESETS } from '../engine/presets/index.ts';
+import { DRUM_KITS } from '../engine/drums.ts';
 import {
   EDIT_KEY,
   EFFECTS_KEY,
+  KIT_KEY,
   SETTINGS_KEY,
   USER_PRESETS_KEY,
   loadState,
@@ -111,17 +113,29 @@ const EXPECTED_EFFECTS_DEFAULT = {
   phaser: { on: false, freq: 0, depth: 0, mix: 0 },
 };
 
-const FIELD: Record<string, 'edit' | 'userPresets' | 'settings' | 'effects'> = {
+const EXPECTED_KIT_DEFAULT = {
+  on: false,
+  activeKitId: 'fm-electro',
+  padIndex: 0,
+  overrides: [],
+};
+
+const FIELD: Record<
+  string,
+  'edit' | 'userPresets' | 'settings' | 'effects' | 'kit'
+> = {
   [EDIT_KEY]: 'edit',
   [USER_PRESETS_KEY]: 'userPresets',
   [SETTINGS_KEY]: 'settings',
   [EFFECTS_KEY]: 'effects',
+  [KIT_KEY]: 'kit',
 };
 
 function expectedDefault(key: string): unknown {
   if (key === EDIT_KEY) return EXPECTED_EDIT_DEFAULT;
   if (key === USER_PRESETS_KEY) return [];
   if (key === EFFECTS_KEY) return EXPECTED_EFFECTS_DEFAULT;
+  if (key === KIT_KEY) return EXPECTED_KIT_DEFAULT;
   return EXPECTED_SETTINGS_DEFAULT;
 }
 
@@ -170,7 +184,7 @@ describe('persistence: round-trip', () => {
     saveState(storage, store.getState());
 
     expect(storage.keys().sort()).toEqual(
-      [EDIT_KEY, EFFECTS_KEY, SETTINGS_KEY, USER_PRESETS_KEY].sort(),
+      [EDIT_KEY, EFFECTS_KEY, KIT_KEY, SETTINGS_KEY, USER_PRESETS_KEY].sort(),
     );
 
     const loaded = loadState(storage);
@@ -217,15 +231,18 @@ describe('persistence: round-trip', () => {
     });
   });
 
-  it('an empty storage loads nothing and warns about nothing', () => {
+  it('an empty storage loads only the kit defaults and warns about nothing', () => {
     const loaded = loadState(fakeStorage());
-    expect(loaded.state).toEqual({});
+    expect(loaded.state).toEqual({
+      kit: EXPECTED_KIT_DEFAULT,
+      recordings: [],
+    });
     expect(loaded.warnings).toEqual([]);
   });
 });
 
 describe('persistence: corrupt values', () => {
-  it.each([EDIT_KEY, USER_PRESETS_KEY, SETTINGS_KEY, EFFECTS_KEY])(
+  it.each([EDIT_KEY, USER_PRESETS_KEY, SETTINGS_KEY, EFFECTS_KEY, KIT_KEY])(
     'corrupt JSON in %s falls back to defaults with one warning and no throw',
     (key) => {
       const storage = fakeStorage();
@@ -237,25 +254,29 @@ describe('persistence: corrupt values', () => {
       expect(loaded.warnings).toHaveLength(1);
       expect(loaded.warnings[0]).toContain(key);
       expect(loaded.state[FIELD[key]]).toEqual(expectedDefault(key));
+      if (key === KIT_KEY) expect(loaded.state.recordings).toEqual([]);
     },
   );
 
-  it('all four keys corrupt at once yields every literal default', () => {
+  it('all five keys corrupt at once yields every literal default', () => {
     const storage = fakeStorage();
     storage.setItem(EDIT_KEY, 'not json at all');
     storage.setItem(USER_PRESETS_KEY, '{]');
     storage.setItem(SETTINGS_KEY, '');
     storage.setItem(EFFECTS_KEY, '{"version":1,"data":');
+    storage.setItem(KIT_KEY, '[bad');
 
     expect(() => loadState(storage)).not.toThrow();
     const loaded = loadState(storage);
 
-    expect(loaded.warnings).toHaveLength(4);
+    expect(loaded.warnings).toHaveLength(5);
     expect(loaded.state).toEqual({
       edit: EXPECTED_EDIT_DEFAULT,
       userPresets: [],
       settings: EXPECTED_SETTINGS_DEFAULT,
       effects: EXPECTED_EFFECTS_DEFAULT,
+      kit: EXPECTED_KIT_DEFAULT,
+      recordings: [],
     });
   });
 
@@ -331,7 +352,10 @@ describe('persistence: versions', () => {
     storage.setItem('fm1web.v9.effects', 'garbage');
 
     const loaded = loadState(storage);
-    expect(loaded.state).toEqual({});
+    expect(loaded.state).toEqual({
+      kit: EXPECTED_KIT_DEFAULT,
+      recordings: [],
+    });
     expect(loaded.warnings).toEqual([]);
   });
 
@@ -640,12 +664,169 @@ describe('persistence: storage failures', () => {
     };
     expect(() => loadState(storage)).not.toThrow();
     const loaded = loadState(storage);
-    expect(loaded.warnings).toHaveLength(4);
+    expect(loaded.warnings).toHaveLength(5);
     expect(loaded.state).toEqual({
       edit: EXPECTED_EDIT_DEFAULT,
       userPresets: [],
       settings: EXPECTED_SETTINGS_DEFAULT,
       effects: EXPECTED_EFFECTS_DEFAULT,
+      kit: EXPECTED_KIT_DEFAULT,
+      recordings: [],
     });
+  });
+});
+
+describe('persistence: kit and recordings', () => {
+  const REC = {
+    id: 'r1',
+    name: 'KICK TAKE',
+    sampleRate: 44100,
+    durationMs: 200,
+    frames: 8820,
+  };
+
+  it('round-trips kit state and recording metadata and writes no PCM', () => {
+    const store = createStore();
+    store.dispatch({ type: 'setKitOn', on: true });
+    store.dispatch({ type: 'selectKit', kitId: 'fm-acoustic' });
+    store.dispatch({ type: 'selectPad', padIndex: 7 });
+    store.dispatch({ type: 'addRecording', recording: REC });
+    store.dispatch({ type: 'assignRecording', recordingId: 'r1', gain: 0.5 });
+
+    const storage = fakeStorage();
+    saveState(storage, store.getState());
+
+    const raw = storage.getItem(KIT_KEY);
+    expect(raw).not.toBeNull();
+    expect(raw).not.toContain('pcm');
+    expect(JSON.parse(raw ?? '{}')).toEqual({
+      version: 1,
+      data: {
+        kit: {
+          on: true,
+          activeKitId: 'fm-acoustic',
+          padIndex: 7,
+          overrides: [
+            {
+              kitId: 'fm-acoustic',
+              padIndex: 7,
+              recordingId: 'r1',
+              gain: 0.5,
+            },
+          ],
+        },
+        recordings: [REC],
+      },
+    });
+
+    const loaded = loadState(storage);
+    expect(loaded.warnings).toEqual([]);
+    expect(loaded.state.kit).toEqual(store.getState().kit);
+    expect(loaded.state.recordings).toEqual(store.getState().recordings);
+  });
+
+  it('validates every DRUM_KITS id and falls back on an unknown one with a warning', () => {
+    for (const kit of DRUM_KITS) {
+      const storage = fakeStorage();
+      storage.setItem(
+        KIT_KEY,
+        JSON.stringify({
+          version: 1,
+          data: { kit: { on: true, activeKitId: kit.id }, recordings: [] },
+        }),
+      );
+      const loaded = loadState(storage);
+      expect(loaded.warnings).toEqual([]);
+      expect(loaded.state.kit?.activeKitId).toBe(kit.id);
+      expect(loaded.state.kit?.on).toBe(true);
+    }
+
+    const storage = fakeStorage();
+    storage.setItem(
+      KIT_KEY,
+      JSON.stringify({
+        version: 1,
+        data: {
+          kit: { on: true, activeKitId: 'no-such-kit', padIndex: 4 },
+          recordings: [],
+        },
+      }),
+    );
+    const loaded = loadState(storage);
+    expect(loaded.warnings).toHaveLength(1);
+    expect(loaded.warnings[0]).toContain(KIT_KEY);
+    expect(loaded.state.kit?.activeKitId).toBe(DRUM_KITS[0].id);
+    expect(loaded.state.kit?.padIndex).toBe(4);
+  });
+
+  it('clamps pad index and drops invalid overrides and recordings with warnings', () => {
+    const storage = fakeStorage();
+    storage.setItem(
+      KIT_KEY,
+      JSON.stringify({
+        version: 1,
+        data: {
+          kit: {
+            on: true,
+            activeKitId: 'beat',
+            padIndex: 99,
+            overrides: [
+              { kitId: 'beat', padIndex: 16, recordingId: 'r1', gain: 1 },
+              { kitId: 'ghost', padIndex: 2, recordingId: 'r1', gain: 1 },
+              { kitId: 'beat', padIndex: 3, recordingId: 'missing', gain: 1 },
+              { kitId: 'beat', padIndex: 4, recordingId: 'r1', gain: 9 },
+            ],
+          },
+          recordings: [
+            { ...REC, pcm: [0.1, 0.2] },
+            { id: '', name: 'BAD', sampleRate: 44100, frames: 10 },
+            'garbage',
+          ],
+        },
+      }),
+    );
+
+    const loaded = loadState(storage);
+    expect(loaded.warnings).toHaveLength(5);
+    expect(loaded.warnings.every((warning) => warning.includes(KIT_KEY))).toBe(
+      true,
+    );
+    expect(loaded.state.kit?.padIndex).toBe(15);
+    expect(loaded.state.kit?.overrides).toEqual([
+      { kitId: 'beat', padIndex: 4, recordingId: 'r1', gain: 1 },
+    ]);
+    expect(loaded.state.recordings).toEqual([REC]);
+    expect(
+      Object.prototype.hasOwnProperty.call(loaded.state.recordings?.[0], 'pcm'),
+    ).toBe(false);
+  });
+
+  it('an unknown version of the kit key falls back to defaults with a warning', () => {
+    const storage = fakeStorage();
+    storage.setItem(
+      KIT_KEY,
+      JSON.stringify({
+        version: 2,
+        data: { kit: { on: true, activeKitId: 'beat' }, recordings: [] },
+      }),
+    );
+    const loaded = loadState(storage);
+    expect(loaded.warnings).toHaveLength(1);
+    expect(loaded.warnings[0]).toContain(KIT_KEY);
+    expect(loaded.state.kit).toEqual(EXPECTED_KIT_DEFAULT);
+    expect(loaded.state.recordings).toEqual([]);
+  });
+
+  it('missing kit key loads defaults alongside existing v1 keys', () => {
+    const storage = fakeStorage();
+    storage.setItem(
+      EDIT_KEY,
+      JSON.stringify({ version: 1, data: EXPECTED_EDIT_DEFAULT }),
+    );
+    const loaded = loadState(storage);
+    expect(loaded.warnings).toEqual([]);
+    expect(loaded.state.edit).toEqual(EXPECTED_EDIT_DEFAULT);
+    expect(loaded.state.kit).toEqual(EXPECTED_KIT_DEFAULT);
+    expect(loaded.state.recordings).toEqual([]);
   });
 });

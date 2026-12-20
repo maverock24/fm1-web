@@ -12,6 +12,8 @@ import type {
   EffectsPatch,
   FilterEffect,
   FilterType,
+  KitPadWire,
+  KitPatch,
   LfoPatch,
   OperatorPatch,
   Patch,
@@ -24,8 +26,10 @@ import type {
 } from '../engine/types.ts';
 import { ARP_MODES } from '../engine/arp.ts';
 import { SEQ_BANKS, SEQ_STEPS } from '../engine/seq.ts';
+import { DRUM_KITS, KIT_PAD_COUNT } from '../engine/drums.ts';
 import { clampPatch, defaultPatch } from '../engine/patch.ts';
 import { PRESETS } from '../engine/presets/index.ts';
+import type { SampleMeta } from './samples.ts';
 
 /** The nine LCD pages. */
 export type PageId =
@@ -78,6 +82,15 @@ export type MidiChannel = 'all' | ChannelNumber;
 export const OPERATOR_COUNT = 6;
 /** Number of clean-room preset slots (4 banks of 32). */
 export const PRESET_SLOT_COUNT = PRESETS.length;
+
+/** Pad range 0..15 (MIDI notes 53..68) and mic-override gain range. */
+export const KIT_PAD_MIN = 0;
+export const KIT_PAD_MAX = KIT_PAD_COUNT - 1;
+export const PAD_GAIN_MIN = 0;
+export const PAD_GAIN_MAX = 1;
+export const DEFAULT_PAD_GAIN = 1;
+/** Default active kit: the first DRUM_KITS entry. */
+export const DEFAULT_KIT_ID = DRUM_KITS[0].id;
 
 export const CHANNEL_MIN = 1;
 export const CHANNEL_MAX = 16;
@@ -145,6 +158,25 @@ export interface UserPreset {
   patch: Patch;
 }
 
+/** Metadata for a stored mic recording; PCM lives in the sample store. */
+export type RecordingMeta = SampleMeta;
+
+/** One mic recording assigned over a kit pad. */
+export interface PadOverride {
+  kitId: string;
+  padIndex: number;
+  recordingId: string;
+  gain: number;
+}
+
+/** Drum kit mode: active kit, selected pad and mic overrides. */
+export interface KitState {
+  on: boolean;
+  activeKitId: string;
+  padIndex: number;
+  overrides: readonly PadOverride[];
+}
+
 /** Sequencer transport and edit cursor. */
 export interface TransportState {
   playing: boolean;
@@ -164,6 +196,8 @@ export interface StoreState {
   settings: Settings;
   effects: EffectsPatch;
   transport: TransportState;
+  kit: KitState;
+  recordings: readonly RecordingMeta[];
 }
 
 /** Partial patch merged over the edit buffer, or an updater function. */
@@ -208,7 +242,19 @@ export type StoreAction =
   | { type: 'prevStep' }
   | { type: 'setCursor'; index: number }
   | { type: 'recordNote'; note: number; velocity: number }
-  | { type: 'setSelectedSlot'; slot: number };
+  | { type: 'setSelectedSlot'; slot: number }
+  | { type: 'setKitOn'; on: boolean }
+  | { type: 'selectKit'; kitId: string }
+  | { type: 'selectPad'; padIndex: number }
+  | { type: 'addRecording'; recording: RecordingMeta }
+  | {
+      type: 'assignRecording';
+      recordingId: string;
+      kitId?: string;
+      padIndex?: number;
+      gain?: number;
+    }
+  | { type: 'removeRecording'; id: string };
 
 function clampInt(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -615,6 +661,63 @@ export function clampPresetSlot(slot: number): number {
   return clampInt(slot, 0, PRESET_SLOT_COUNT - 1);
 }
 
+/** True when a kit id matches one of the engine's DRUM_KITS. */
+export function isKnownKitId(id: unknown): id is string {
+  return typeof id === 'string' && DRUM_KITS.some((kit) => kit.id === id);
+}
+
+/** Default kit state: off, first DRUM_KITS id, pad 0, no overrides. */
+export function defaultKit(): KitState {
+  return { on: false, activeKitId: DEFAULT_KIT_ID, padIndex: 0, overrides: [] };
+}
+
+/** Clamp a pad index to 0..15; non-finite values become `fallback`. */
+export function clampPadIndex(value: unknown, fallback = 0): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return clampInt(value, KIT_PAD_MIN, KIT_PAD_MAX);
+}
+
+function clampPadGain(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return DEFAULT_PAD_GAIN;
+  }
+  return Math.min(PAD_GAIN_MAX, Math.max(PAD_GAIN_MIN, value));
+}
+
+/**
+ * Validate recording metadata and strip unknown fields (including any pcm
+ * array); returns null when the record is unusable.
+ */
+export function clampRecordingMeta(raw: unknown): RecordingMeta | null {
+  if (!isRecord(raw)) return null;
+  const { id, name, sampleRate, durationMs, frames } = raw;
+  if (typeof id !== 'string' || id.length === 0) return null;
+  if (typeof name !== 'string') return null;
+  if (
+    typeof sampleRate !== 'number' ||
+    !Number.isFinite(sampleRate) ||
+    sampleRate <= 0
+  ) {
+    return null;
+  }
+  if (typeof frames !== 'number' || !Number.isFinite(frames) || frames < 0) {
+    return null;
+  }
+  const duration =
+    typeof durationMs === 'number' &&
+    Number.isFinite(durationMs) &&
+    durationMs >= 0
+      ? durationMs
+      : (frames / sampleRate) * 1000;
+  return {
+    id,
+    name,
+    sampleRate,
+    durationMs: duration,
+    frames: Math.round(frames),
+  };
+}
+
 /** Copy a preset into a plain Patch (drops the preset category field). */
 function presetPatch(preset: Patch): Patch {
   return clonePatch(preset);
@@ -631,6 +734,8 @@ export function createInitialState(): StoreState {
     settings: defaultSettings(),
     effects: defaultEffects(),
     transport: defaultTransport(),
+    kit: defaultKit(),
+    recordings: [],
   };
 }
 
@@ -893,9 +998,123 @@ export function reduce(state: StoreState, action: StoreAction): StoreState {
       return { ...state, selectedSlot: clampPresetSlot(action.slot) };
     }
 
+    case 'setKitOn': {
+      if (state.kit.on === action.on) return state;
+      return { ...state, kit: { ...state.kit, on: action.on } };
+    }
+
+    case 'selectKit': {
+      if (!isKnownKitId(action.kitId)) return state;
+      if (state.kit.activeKitId === action.kitId) return state;
+      return { ...state, kit: { ...state.kit, activeKitId: action.kitId } };
+    }
+
+    case 'selectPad': {
+      const padIndex = clampPadIndex(action.padIndex);
+      if (padIndex === state.kit.padIndex) return state;
+      return { ...state, kit: { ...state.kit, padIndex } };
+    }
+
+    case 'addRecording': {
+      const meta = clampRecordingMeta(action.recording);
+      if (meta === null) return state;
+      const exists = state.recordings.some((rec) => rec.id === meta.id);
+      const recordings = exists
+        ? state.recordings.map((rec) => (rec.id === meta.id ? meta : rec))
+        : [...state.recordings, meta];
+      return { ...state, recordings };
+    }
+
+    case 'assignRecording': {
+      const kitId = action.kitId ?? state.kit.activeKitId;
+      if (!isKnownKitId(kitId)) return state;
+      if (!state.recordings.some((rec) => rec.id === action.recordingId)) {
+        return state;
+      }
+      const padIndex = clampPadIndex(action.padIndex ?? state.kit.padIndex);
+      const override: PadOverride = {
+        kitId,
+        padIndex,
+        recordingId: action.recordingId,
+        gain: clampPadGain(action.gain),
+      };
+      const overrides = state.kit.overrides.filter(
+        (existing) =>
+          !(existing.kitId === kitId && existing.padIndex === padIndex),
+      );
+      overrides.push(override);
+      return { ...state, kit: { ...state.kit, overrides } };
+    }
+
+    case 'removeRecording': {
+      if (!state.recordings.some((rec) => rec.id === action.id)) return state;
+      return {
+        ...state,
+        recordings: state.recordings.filter((rec) => rec.id !== action.id),
+        kit: {
+          ...state.kit,
+          overrides: state.kit.overrides.filter(
+            (override) => override.recordingId !== action.id,
+          ),
+        },
+      };
+    }
+
     default:
       return state;
   }
+}
+
+function kitForId(id: string) {
+  return DRUM_KITS.find((kit) => kit.id === id) ?? DRUM_KITS[0];
+}
+
+/**
+ * Build the kernel KitPatch for the current state, or null when kit mode is
+ * off. Pads come from DRUM_KITS; a pad with a valid mic override becomes a
+ * sample pad with id `rec-<recordingId>`. `hasSample` lets the caller send
+ * empty pads for PCM that is not loaded yet, so those pads fall back to FM.
+ */
+export function kitPatchForState(
+  state: StoreState,
+  hasSample?: (sampleId: string) => boolean,
+): KitPatch | null {
+  if (!state.kit.on) return null;
+  const kit = kitForId(state.kit.activeKitId);
+  const recordingIds = new Set(state.recordings.map((rec) => rec.id));
+  const pads: KitPadWire[] = kit.pads.map((pad) => {
+    const override = state.kit.overrides.find(
+      (candidate) =>
+        candidate.kitId === kit.id && candidate.padIndex === pad.index,
+    );
+    if (override !== undefined && recordingIds.has(override.recordingId)) {
+      const sampleId = `rec-${override.recordingId}`;
+      if (hasSample !== undefined && !hasSample(sampleId)) {
+        return { index: pad.index, label: pad.label, kind: 'empty' };
+      }
+      return {
+        index: pad.index,
+        label: pad.label,
+        kind: 'sample',
+        sampleId,
+        gain: override.gain,
+      };
+    }
+    if (pad.kind === 'fm') {
+      return { index: pad.index, label: pad.label, kind: 'fm', patch: pad.patch };
+    }
+    if (pad.kind === 'sample') {
+      return {
+        index: pad.index,
+        label: pad.label,
+        kind: 'sample',
+        sampleId: pad.sampleId,
+        gain: pad.gain,
+      };
+    }
+    return { index: pad.index, label: pad.label, kind: 'empty' };
+  });
+  return { on: true, id: kit.id, pads };
 }
 
 export type Listener = (state: StoreState) => void;

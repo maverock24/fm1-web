@@ -1,18 +1,34 @@
 // localStorage persistence for fm1-web: versioned keys for the edit buffer,
-// the user preset bank and the global settings. Storage is injected through
-// StorageLike so tests use a fake and the store stays free of DOM types.
-// Every read is validated and clamped; corrupt JSON or an unexpected version
-// falls back to defaults with a warning and never throws.
+// the user preset bank, the global settings, effects and kit/recording state.
+// Storage is injected through StorageLike so tests use a fake and the store
+// stays free of DOM types. Every read is validated and clamped; corrupt JSON
+// or an unexpected version falls back to defaults with a warning and never
+// throws. Recording PCM never touches localStorage: only metadata is stored.
 
 import type { Patch } from '../engine/types.ts';
 import { clampPatch, defaultPatch, validatePatch } from '../engine/patch.ts';
-import type { StoreState, UserPreset } from './store.ts';
+import type {
+  KitState,
+  PadOverride,
+  RecordingMeta,
+  StoreState,
+  UserPreset,
+} from './store.ts';
 import {
+  DEFAULT_PAD_GAIN,
+  KIT_PAD_MAX,
+  KIT_PAD_MIN,
+  PAD_GAIN_MAX,
+  PAD_GAIN_MIN,
   clampEffects,
+  clampPadIndex,
   clampPresetSlot,
+  clampRecordingMeta,
   clampSettings,
   defaultEffects,
+  defaultKit,
   defaultSettings,
+  isKnownKitId,
 } from './store.ts';
 
 /** Envelope version written into every stored value. */
@@ -22,6 +38,7 @@ export const EDIT_KEY = 'fm1web.v1.edit';
 export const USER_PRESETS_KEY = 'fm1web.v1.userPresets';
 export const SETTINGS_KEY = 'fm1web.v1.settings';
 export const EFFECTS_KEY = 'fm1web.v1.effects';
+export const KIT_KEY = 'fm1web.v1.kit';
 
 /** The subset of Web Storage the persistence layer needs. */
 export interface StorageLike {
@@ -33,7 +50,7 @@ export interface StorageLike {
 /** The slice of store state that is persisted. */
 export type PersistedState = Pick<
   StoreState,
-  'edit' | 'userPresets' | 'settings' | 'effects'
+  'edit' | 'userPresets' | 'settings' | 'effects' | 'kit' | 'recordings'
 >;
 
 export interface LoadResult {
@@ -127,9 +144,115 @@ function coerceUserPresets(value: unknown, warnings: string[]): UserPreset[] | n
   return presets;
 }
 
+/** Validate recording metadata, dropping bad entries and any pcm field. */
+function coerceRecordings(
+  value: unknown,
+  warnings: string[],
+): RecordingMeta[] | null {
+  if (!Array.isArray(value)) return null;
+  const byId = new Map<string, RecordingMeta>();
+  value.forEach((raw, index) => {
+    const meta = clampRecordingMeta(raw);
+    if (meta === null) {
+      warnings.push(`${KIT_KEY}: dropped invalid recording at index ${index}`);
+      return;
+    }
+    byId.set(meta.id, meta);
+  });
+  return [...byId.values()];
+}
+
+function coerceOverrides(
+  value: unknown,
+  recordings: readonly RecordingMeta[],
+  warnings: string[],
+): PadOverride[] {
+  if (!Array.isArray(value)) return [];
+  const recordingIds = new Set(recordings.map((rec) => rec.id));
+  const overrides: PadOverride[] = [];
+  value.forEach((raw, index) => {
+    if (!isRecord(raw)) {
+      warnings.push(`${KIT_KEY}: dropped invalid override at index ${index}`);
+      return;
+    }
+    if (!isKnownKitId(raw.kitId)) {
+      warnings.push(
+        `${KIT_KEY}: dropped override with unknown kit id at index ${index}`,
+      );
+      return;
+    }
+    if (
+      typeof raw.padIndex !== 'number' ||
+      !Number.isInteger(raw.padIndex) ||
+      raw.padIndex < KIT_PAD_MIN ||
+      raw.padIndex > KIT_PAD_MAX
+    ) {
+      warnings.push(
+        `${KIT_KEY}: dropped override with invalid pad index at index ${index}`,
+      );
+      return;
+    }
+    if (
+      typeof raw.recordingId !== 'string' ||
+      !recordingIds.has(raw.recordingId)
+    ) {
+      warnings.push(
+        `${KIT_KEY}: dropped override referencing missing recording at index ${index}`,
+      );
+      return;
+    }
+    const gain =
+      typeof raw.gain === 'number' && Number.isFinite(raw.gain)
+        ? Math.min(PAD_GAIN_MAX, Math.max(PAD_GAIN_MIN, raw.gain))
+        : DEFAULT_PAD_GAIN;
+    const entry: PadOverride = {
+      kitId: raw.kitId,
+      padIndex: raw.padIndex,
+      recordingId: raw.recordingId,
+      gain,
+    };
+    const existing = overrides.findIndex(
+      (candidate) =>
+        candidate.kitId === entry.kitId &&
+        candidate.padIndex === entry.padIndex,
+    );
+    if (existing >= 0) overrides[existing] = entry;
+    else overrides.push(entry);
+  });
+  return overrides;
+}
+
+function coerceKit(
+  value: unknown,
+  recordings: readonly RecordingMeta[],
+  warnings: string[],
+): KitState {
+  const defaults = defaultKit();
+  if (!isRecord(value)) {
+    warnings.push(`${KIT_KEY}: invalid kit state, using defaults`);
+    return defaults;
+  }
+  const rawActive = value.activeKitId;
+  let activeKitId = defaults.activeKitId;
+  if (typeof rawActive === 'string' && isKnownKitId(rawActive)) {
+    activeKitId = rawActive;
+  } else if (rawActive !== undefined) {
+    warnings.push(
+      `${KIT_KEY}: unknown kit id ${String(rawActive)}, using default`,
+    );
+  }
+  return {
+    on: typeof value.on === 'boolean' ? value.on : defaults.on,
+    activeKitId,
+    padIndex: clampPadIndex(value.padIndex),
+    overrides: coerceOverrides(value.overrides, recordings, warnings),
+  };
+}
+
 /**
- * Read the three versioned keys. Absent or unknown-version keys are skipped;
- * corrupt values fall back to defaults and add one warning each.
+ * Read the five versioned keys. Absent or unknown-version keys are skipped
+ * (the kit key falls back to defaults); corrupt values fall back to defaults
+ * and add one warning each.
  */
 export function loadState(storage: StorageLike): LoadResult {
   const state: Partial<PersistedState> = {};
@@ -189,6 +312,35 @@ export function loadState(storage: StorageLike): LoadResult {
     state.effects = defaultEffects();
   }
 
+  const kitEntry = readEntry(storage, KIT_KEY);
+  if (kitEntry.kind === 'ok') {
+    if (!isRecord(kitEntry.data)) {
+      warnings.push(`${KIT_KEY}: invalid kit payload, using defaults`);
+      state.kit = defaultKit();
+      state.recordings = [];
+    } else {
+      const rawRecordings = kitEntry.data.recordings;
+      const recordings =
+        rawRecordings === undefined
+          ? []
+          : coerceRecordings(rawRecordings, warnings);
+      if (recordings === null) {
+        warnings.push(`${KIT_KEY}: invalid recordings list, using defaults`);
+        state.recordings = [];
+      } else {
+        state.recordings = recordings;
+      }
+      state.kit = coerceKit(kitEntry.data.kit, state.recordings, warnings);
+    }
+  } else if (kitEntry.kind === 'bad') {
+    warnings.push(`${KIT_KEY}: ${kitEntry.reason}, using defaults`);
+    state.kit = defaultKit();
+    state.recordings = [];
+  } else {
+    state.kit = defaultKit();
+    state.recordings = [];
+  }
+
   return { state, warnings };
 }
 
@@ -201,10 +353,37 @@ function writeEntry(storage: StorageLike, key: string, data: unknown): void {
   }
 }
 
-/** Write edit buffer, user presets, settings and effects under versioned keys. */
+function metadataOnly(recording: RecordingMeta): RecordingMeta {
+  return {
+    id: recording.id,
+    name: recording.name,
+    sampleRate: recording.sampleRate,
+    durationMs: recording.durationMs,
+    frames: recording.frames,
+  };
+}
+
+/**
+ * Write edit buffer, user presets, settings, effects and kit/recording metadata
+ * under versioned keys. Recording PCM is never written to storage.
+ */
 export function saveState(storage: StorageLike, state: PersistedState): void {
   writeEntry(storage, EDIT_KEY, state.edit);
   writeEntry(storage, USER_PRESETS_KEY, state.userPresets);
   writeEntry(storage, SETTINGS_KEY, state.settings);
   writeEntry(storage, EFFECTS_KEY, state.effects);
+  writeEntry(storage, KIT_KEY, {
+    kit: {
+      on: state.kit.on,
+      activeKitId: state.kit.activeKitId,
+      padIndex: state.kit.padIndex,
+      overrides: state.kit.overrides.map((override) => ({
+        kitId: override.kitId,
+        padIndex: override.padIndex,
+        recordingId: override.recordingId,
+        gain: override.gain,
+      })),
+    },
+    recordings: state.recordings.map(metadataOnly),
+  });
 }

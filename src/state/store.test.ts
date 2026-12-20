@@ -3,12 +3,14 @@ import type { FilterType, ReverbType } from '../engine/types.ts';
 import type { EffectsPatch } from '../engine/types.ts';
 import type { MidiChannel } from './store.ts';
 import { PRESETS } from '../engine/presets/index.ts';
+import { DRUM_KITS } from '../engine/drums.ts';
 import {
   createInitialState,
   createStore,
   defaultArp,
   defaultEffects,
   defaultSettings,
+  kitPatchForState,
   reduce,
 } from './store.ts';
 
@@ -563,5 +565,205 @@ describe('store: purity, subscribe and initial state', () => {
     expect(state.selectedOperator).toBe(0);
     expect(state.userPresets).toEqual([]);
     expect(state.edit.name).toBe('INIT VOICE');
+  });
+});
+
+describe('store: kit and recording state', () => {
+  const REC = {
+    id: 'r1',
+    name: 'TAKE 1',
+    sampleRate: 44100,
+    durationMs: 250,
+    frames: 11025,
+  };
+
+  it('createInitialState starts kit mode off on the first DRUM_KITS kit', () => {
+    const state = createInitialState();
+    expect(state.kit).toEqual({
+      on: false,
+      activeKitId: DRUM_KITS[0].id,
+      padIndex: 0,
+      overrides: [],
+    });
+    expect(state.recordings).toEqual([]);
+  });
+
+  it('setKitOn toggles and a no-op dispatch returns the same state', () => {
+    const store = createStore();
+    store.dispatch({ type: 'setKitOn', on: true });
+    expect(store.getState().kit.on).toBe(true);
+    const onState = store.getState();
+    store.dispatch({ type: 'setKitOn', on: true });
+    expect(store.getState()).toBe(onState);
+    store.dispatch({ type: 'setKitOn', on: false });
+    expect(store.getState().kit.on).toBe(false);
+  });
+
+  it('selectKit accepts every DRUM_KITS id including FM kits and ignores unknown ids', () => {
+    const store = createStore();
+    const fmKits = DRUM_KITS.filter((kit) => kit.kind === 'fm');
+    expect(fmKits.length).toBeGreaterThan(0);
+    for (const kit of DRUM_KITS) {
+      store.dispatch({ type: 'selectKit', kitId: kit.id });
+      expect(store.getState().kit.activeKitId).toBe(kit.id);
+    }
+    const before = store.getState();
+    store.dispatch({ type: 'selectKit', kitId: 'not-a-kit' });
+    expect(store.getState()).toBe(before);
+  });
+
+  it('selectPad clamps to 0..15', () => {
+    const store = createStore();
+    store.dispatch({ type: 'selectPad', padIndex: 99 });
+    expect(store.getState().kit.padIndex).toBe(15);
+    store.dispatch({ type: 'selectPad', padIndex: -4 });
+    expect(store.getState().kit.padIndex).toBe(0);
+    store.dispatch({ type: 'selectPad', padIndex: 3.6 });
+    expect(store.getState().kit.padIndex).toBe(4);
+    store.dispatch({ type: 'selectPad', padIndex: Number.NaN });
+    expect(store.getState().kit.padIndex).toBe(0);
+  });
+
+  it('addRecording adds, replaces by id and rejects invalid metadata', () => {
+    const store = createStore();
+    store.dispatch({ type: 'addRecording', recording: REC });
+    expect(store.getState().recordings).toEqual([REC]);
+    const renamed = { ...REC, name: 'TAKE 2' };
+    store.dispatch({ type: 'addRecording', recording: renamed });
+    expect(store.getState().recordings).toEqual([renamed]);
+    const before = store.getState();
+    store.dispatch({
+      type: 'addRecording',
+      recording: { ...REC, id: '' },
+    });
+    store.dispatch({
+      type: 'addRecording',
+      recording: { ...REC, id: 'bad-sr', sampleRate: 0 },
+    });
+    expect(store.getState()).toBe(before);
+  });
+
+  it('assignRecording targets the active pad, clamps gain and replaces the pad override', () => {
+    const store = createStore();
+    store.dispatch({ type: 'addRecording', recording: REC });
+    store.dispatch({ type: 'selectKit', kitId: 'beat' });
+    store.dispatch({ type: 'selectPad', padIndex: 5 });
+    store.dispatch({ type: 'assignRecording', recordingId: 'r1', gain: 5 });
+    expect(store.getState().kit.overrides).toEqual([
+      { kitId: 'beat', padIndex: 5, recordingId: 'r1', gain: 1 },
+    ]);
+
+    store.dispatch({
+      type: 'assignRecording',
+      recordingId: 'r1',
+      kitId: 'fm-lofi',
+      padIndex: 20,
+      gain: -1,
+    });
+    expect(store.getState().kit.overrides).toEqual([
+      { kitId: 'beat', padIndex: 5, recordingId: 'r1', gain: 1 },
+      { kitId: 'fm-lofi', padIndex: 15, recordingId: 'r1', gain: 0 },
+    ]);
+
+    store.dispatch({
+      type: 'assignRecording',
+      recordingId: 'r1',
+      kitId: 'beat',
+      padIndex: 5,
+      gain: 0.4,
+    });
+    expect(store.getState().kit.overrides).toEqual([
+      { kitId: 'fm-lofi', padIndex: 15, recordingId: 'r1', gain: 0 },
+      { kitId: 'beat', padIndex: 5, recordingId: 'r1', gain: 0.4 },
+    ]);
+
+    const before = store.getState();
+    store.dispatch({ type: 'assignRecording', recordingId: 'missing' });
+    store.dispatch({
+      type: 'assignRecording',
+      recordingId: 'r1',
+      kitId: 'not-a-kit',
+    });
+    expect(store.getState()).toBe(before);
+  });
+
+  it('removeRecording drops its metadata and every override that uses it', () => {
+    const store = createStore();
+    store.dispatch({ type: 'addRecording', recording: REC });
+    store.dispatch({
+      type: 'addRecording',
+      recording: { ...REC, id: 'r2', name: 'TAKE 2' },
+    });
+    store.dispatch({
+      type: 'assignRecording',
+      recordingId: 'r1',
+      kitId: 'beat',
+      padIndex: 1,
+    });
+    store.dispatch({
+      type: 'assignRecording',
+      recordingId: 'r2',
+      kitId: 'beat',
+      padIndex: 2,
+    });
+    store.dispatch({ type: 'removeRecording', id: 'r1' });
+    expect(store.getState().recordings.map((rec) => rec.id)).toEqual(['r2']);
+    expect(store.getState().kit.overrides).toEqual([
+      { kitId: 'beat', padIndex: 2, recordingId: 'r2', gain: 1 },
+    ]);
+    const before = store.getState();
+    store.dispatch({ type: 'removeRecording', id: 'nope' });
+    expect(store.getState()).toBe(before);
+  });
+
+  it('kitPatchForState is null while off and mirrors DRUM_KITS while on', () => {
+    const store = createStore();
+    expect(kitPatchForState(store.getState())).toBeNull();
+
+    store.dispatch({ type: 'setKitOn', on: true });
+    store.dispatch({ type: 'selectKit', kitId: 'fm-electro' });
+    const patch = kitPatchForState(store.getState());
+    const kit = DRUM_KITS.find((candidate) => candidate.id === 'fm-electro');
+    expect(patch).not.toBeNull();
+    expect(patch?.on).toBe(true);
+    expect(patch?.id).toBe('fm-electro');
+    expect(patch?.pads).toHaveLength(16);
+    expect(patch?.pads.map((pad) => pad.index)).toEqual(
+      Array.from({ length: 16 }, (_, index) => index),
+    );
+    expect(patch?.pads).toEqual(kit?.pads);
+  });
+
+  it('kitPatchForState overlays rec overrides and empties pads without PCM', () => {
+    const store = createStore();
+    store.dispatch({ type: 'setKitOn', on: true });
+    store.dispatch({ type: 'selectKit', kitId: 'beat' });
+    store.dispatch({ type: 'addRecording', recording: REC });
+    store.dispatch({
+      type: 'assignRecording',
+      recordingId: 'r1',
+      kitId: 'beat',
+      padIndex: 5,
+      gain: 0.4,
+    });
+
+    const patch = kitPatchForState(store.getState());
+    const pad = patch?.pads[5];
+    expect(pad).toEqual({
+      index: 5,
+      label: DRUM_KITS.find((kit) => kit.id === 'beat')?.pads[5].label,
+      kind: 'sample',
+      sampleId: 'rec-r1',
+      gain: 0.4,
+    });
+
+    const missing = kitPatchForState(store.getState(), () => false);
+    expect(missing?.pads[5].kind).toBe('empty');
+
+    store.dispatch({ type: 'removeRecording', id: 'r1' });
+    const restored = kitPatchForState(store.getState());
+    expect(restored?.pads[5]).toEqual(
+      DRUM_KITS.find((kit) => kit.id === 'beat')?.pads[5],
+    );
   });
 });
