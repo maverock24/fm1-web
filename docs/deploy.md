@@ -66,6 +66,31 @@ from `/tmp`, not curl (blocked on this host):
   `Referrer-Policy: strict-origin-when-cross-origin`. No
   `Content-Security-Policy` header is set because `netlify.toml` defines none.
 
+## v2 production deploy (S25, 2026-12-20)
+
+Deployed from `main` at `8efb803` (deploy message `8efb803`, deploy ID
+`6b27c98d586ef003fe68ce98`, 53 files). Checked live with headless Chromium
+(Playwright, no curl/wget):
+
+- `https://fm1-web.netlify.app` returned 200, heading `FM-1`, 27 keys in FM
+  mode; `/foo/bar` returned 200 (SPA rewrite).
+- `/` headers: `Cache-Control: public,max-age=0,must-revalidate`,
+  `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`.
+- `/samples/beat/p00.wav` returned 200, `Content-Type: audio/x-wav`,
+  `Cache-Control: public,max-age=604800` (Netlify strips the space), 20028
+  bytes. This is the first deploy to carry the S24 `/samples/*` rule.
+- KIT page via the SELECT encoder: active kit `FM Electro` (FM), 16 pads;
+  KNOB2 toggled `data-kit-on` to `true` and the `.fm1-pad-grid` rendered 16
+  `.fm1-pad` elements.
+- Tablet targets: 14 `.fm1-button` at minimum 46x44 px and 7
+  `.fm1-encoder-dial` at 44x44 px at both 768x1024 and 1024x768;
+  `scrollWidth == innerWidth` (768/768, 1024/1024).
+- Mic panel: headless Chromium exposes `getUserMedia`, so it rendered the
+  Record button (`data-mic="idle"`) rather than the unsupported text. The
+  Record button measures 103x21 px, outside the 44 px rule that covers the
+  `.fm1-button` controls and encoder dials.
+
 ## Verifying a deploy
 
 `curl` and `wget` are blocked on this host (`docs/environment.md`). Use a
