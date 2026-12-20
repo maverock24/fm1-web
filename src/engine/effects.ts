@@ -13,6 +13,8 @@
 // Mappings chosen here:
 // - filter cutoff 0..107 -> 100 Hz..20 kHz log:
 //     hz = 100 * 200^(cutoff / 107)
+// - filter Q 0..10 -> 0.5..10 linear:
+//     q = 0.5 + (q / 10) * 9.5
 // - delay rate 0..100 -> 20 ms..1 s log:
 //     frames = round(0.02 * 50^(rate / 100) * sampleRate)
 // - chorus/phaser LFO freq 0..100 -> 0.05 Hz..8 Hz log:
@@ -76,6 +78,11 @@ export function filterCutoffHz(cutoff: number): number {
   );
 }
 
+/** Filter Q 0..10 mapped linearly onto the biquad range 0.5..10. */
+export function filterQ(q: number): number {
+  return 0.5 + (clampValue(q, 0, 10) / 10) * 9.5;
+}
+
 /** Delay rate 0..100 mapped logarithmically to 20 ms..1 s, in whole frames. */
 export function delayTimeSamples(rate: number, sampleRate: number): number {
   const r = clampValue(rate, 0, 100);
@@ -119,7 +126,7 @@ interface Stepper {
 function makeFilterStepper(fx: FilterEffect, sr: number): Stepper {
   const cutoff = clampValue(fx.cutoff, 0, 107);
   const f0 = Math.min(filterCutoffHz(cutoff), sr * 0.45);
-  const q = Math.max(0.5, clampValue(fx.q, 0, 10));
+  const q = filterQ(fx.q);
   const w0 = (2 * Math.PI * f0) / sr;
   const cosW = Math.cos(w0);
   const sinW = Math.sin(w0);

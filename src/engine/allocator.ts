@@ -165,10 +165,13 @@ export class Allocator {
     }
   }
 
-  /** Sustain pedal: non-zero holds released voices, zero releases them all. */
+  /**
+   * Sustain pedal (MIDI CC64 semantics): raw value >= 64 holds released
+   * voices, values below 64 release every sustained voice.
+   */
   sustain(value: number, frame: number): void {
     void frame;
-    if (value > 0) {
+    if (value >= 64) {
       this.sustainDown = true;
       return;
     }

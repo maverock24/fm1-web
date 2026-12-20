@@ -57,6 +57,35 @@ function makeKernel(
   return new Kernel(sampleRate, defaultPatch(), effects, arp, seq);
 }
 
+function sixCarrierPatch(): Patch {
+  const p = defaultPatch();
+  p.algorithm = 31;
+  p.feedback = 0;
+  p.transpose = 0;
+  p.opEnableMask = 63;
+  const ops = p.operators.map((op, k) => ({
+    ...op,
+    r1: 99,
+    r2: 99,
+    r3: 99,
+    r4: 99,
+    l1: 99,
+    l2: 99,
+    l3: 99,
+    l4: 0,
+    krs: 0,
+    velSens: 0,
+    keyScaling: 0,
+    mode: 'ratio' as const,
+    coarse: k + 1,
+    fine: 0,
+    detune: 0,
+    outputLevel: 99,
+  }));
+  p.operators = [ops[0], ops[1], ops[2], ops[3], ops[4], ops[5]];
+  return p;
+}
+
 function renderRange(
   kernel: Kernel,
   currentFrame: number,
@@ -192,7 +221,7 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
     }
   });
 
-  it('produces only finite samples with peak <= 1.5 and RMS > 0.01', () => {
+  it('produces only finite samples with peak <= 1.0 and RMS > 0.01', () => {
     const kernel = makeKernel(sampleRate);
     kernel.handleEvent({ type: 'noteOn', frame: 0, note: 57, velocity: 127 });
     const frames = 24000;
@@ -206,10 +235,41 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
       sumSquares += left[i] * left[i];
       expect(Object.is(left[i], right[i])).toBe(true);
     }
-    expect(peak).toBeLessThanOrEqual(1.5);
+    expect(peak).toBeLessThanOrEqual(1);
     expect(peak).toBeGreaterThan(0);
     const rms = Math.sqrt(sumSquares / frames);
     expect(rms).toBeGreaterThan(0.01);
+  });
+
+  it('limits a 12-voice six-carrier chord at master 1 to peak <= 1.0 without silencing it', () => {
+    const kernel = new Kernel(
+      sampleRate,
+      sixCarrierPatch(),
+      silentEffects(),
+      offArp(),
+      restSeq(),
+    );
+    kernel.setMasterLevel(1);
+    for (let v = 0; v < 12; v++) {
+      kernel.handleEvent({
+        type: 'noteOn',
+        frame: 0,
+        note: 48 + v * 2,
+        velocity: 127,
+      });
+    }
+    const frames = 4096;
+    const { left, right } = renderRange(kernel, 0, frames);
+    let peak = 0;
+    for (let i = 0; i < frames; i++) {
+      expect(Number.isFinite(left[i])).toBe(true);
+      const magnitude = Math.abs(left[i]);
+      if (magnitude > peak) peak = magnitude;
+    }
+    expect(kernel.getVoices()).toHaveLength(12);
+    expect(peak).toBeLessThanOrEqual(1);
+    expect(peak).toBeGreaterThan(0.5);
+    expect(bytesOf(left)).toEqual(bytesOf(right));
   });
 
   it('moves a single-carrier A4 peak with +12/-12 semitone pitch bend', () => {

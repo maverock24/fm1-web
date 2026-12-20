@@ -15,8 +15,6 @@ import { SeqPage } from './pages/SeqPage.tsx';
 export interface LcdProps {
   page: PageId;
   state: StoreState;
-  /** Called when the page changes (wired to keys in S17). */
-  onPage?: (p: PageId) => void;
   /** Active voice count shown on HOME; defaults to 0. */
   voiceCount?: number;
   /** Last MIDI note name shown on HOME; defaults to '--'. */

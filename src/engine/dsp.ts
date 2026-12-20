@@ -49,6 +49,22 @@ function finiteFrame(value: number): number {
   return Number.isFinite(value) ? Math.floor(value) : 0;
 }
 
+/**
+ * Soft limiter knee: samples with |x| <= 0.8 pass through unchanged, and
+ * samples above the knee are compressed by tanh toward the 1.0 ceiling so the
+ * output stays inside [-1, 1] without hard clipping.
+ */
+const LIMITER_KNEE = 0.8;
+
+function limitSample(sample: number): number {
+  const magnitude = Math.abs(sample);
+  if (magnitude <= LIMITER_KNEE) return sample;
+  const room = 1 - LIMITER_KNEE;
+  const compressed =
+    LIMITER_KNEE + room * Math.tanh((magnitude - LIMITER_KNEE) / room);
+  return sample < 0 ? -compressed : compressed;
+}
+
 export class Kernel {
   private readonly sampleRate: number;
   private patch: Patch;
@@ -110,8 +126,9 @@ export class Kernel {
    * Queued events are applied at their exact frame; events already in the
    * past are applied at `currentFrame`. Arp and seq clocks advance on the
    * same frame counter. The mono mix runs through the persistent effects
-   * chain (so effect tails carry across calls), the master level, and the
-   * same samples go to both output channels.
+   * chain (so effect tails carry across calls), the master level, a soft
+   * limiter that is linear below 0.8 and never exceeds 1.0, and the same
+   * samples go to both output channels.
    */
   renderInto(
     left: Float32Array,
@@ -164,6 +181,7 @@ export class Kernel {
       let sample = processed[i];
       if (!Number.isFinite(sample)) sample = 0;
       if (this.master !== 1) sample *= this.master;
+      sample = limitSample(sample);
       if (sample === 0) sample = 0;
       left[i] = sample;
       right[i] = sample;

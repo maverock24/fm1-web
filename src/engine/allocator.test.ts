@@ -68,6 +68,23 @@ describe('Allocator voice allocation', () => {
     expect(alloc.getVoices()).toHaveLength(0);
   });
 
+  it('holds released voices at sustain 64 and releases at sustain 10', () => {
+    const down = makeAllocator();
+    down.sustain(64, 0);
+    down.noteOn(60, 100, 0);
+    down.noteOff(60, 10);
+    expect(down.getVoices()[0].sustained).toBe(true);
+
+    down.sustain(10, 20);
+    expect(down.getVoices()[0].releasing).toBe(true);
+
+    const below = makeAllocator();
+    below.sustain(10, 0);
+    below.noteOn(60, 100, 0);
+    below.noteOff(60, 10);
+    expect(below.getVoices()[0].releasing).toBe(true);
+  });
+
   it('reports voice count as active voices', () => {
     const alloc = makeAllocator();
     expect(alloc.getVoices()).toHaveLength(0);

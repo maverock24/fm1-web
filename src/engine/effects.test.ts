@@ -3,6 +3,7 @@ import {
   EffectsChain,
   delayTimeSamples,
   filterCutoffHz,
+  filterQ,
   renderEffects,
 } from './effects.ts';
 import type { EffectsPatch } from './types.ts';
@@ -51,6 +52,15 @@ function goertzelAmplitude(x: Float32Array, freq: number): number {
 }
 
 describe('renderEffects', () => {
+  it('maps filter Q 0..10 linearly onto 0.5..10', () => {
+    expect(filterQ(0)).toBeCloseTo(0.5, 9);
+    expect(filterQ(2)).toBeCloseTo(2.4, 9);
+    expect(filterQ(4)).toBeCloseTo(4.3, 9);
+    expect(filterQ(10)).toBeCloseTo(10, 9);
+    expect(filterQ(-5)).toBeCloseTo(0.5, 9);
+    expect(filterQ(99)).toBeCloseTo(10, 9);
+  });
+
   it('passes every sample through unchanged when all six effects are off', () => {
     const input = new Float32Array(4096);
     for (let i = 0; i < input.length; i++) {
@@ -76,7 +86,7 @@ describe('renderEffects', () => {
     const cutoff = (107 * Math.log(10)) / Math.log(200);
     expect(filterCutoffHz(cutoff)).toBeCloseTo(1000, 9);
     const fx = allOff();
-    fx.filter = { on: true, type: 'lp', cutoff, q: 0.707 };
+    fx.filter = { on: true, type: 'lp', cutoff, q: 0.707 }; // Q -> 1.172
 
     const measure = (freq: number): { inAmp: number; outAmp: number } => {
       const input = sine(freq, 18000);
