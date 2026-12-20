@@ -58,7 +58,7 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-type EngineStatus = 'idle' | 'starting' | 'running' | 'error';
+type EngineStatus = 'idle' | 'starting' | 'running' | 'suspended' | 'error';
 
 function browserStorage(): StorageLike | null {
   try {
@@ -142,6 +142,9 @@ export default function App() {
   const [lastBend, setLastBend] = useState(0);
   const [octave, setOctave] = useState(DEFAULT_KEYBOARD_OCTAVE);
   const [engineStatus, setEngineStatus] = useState<EngineStatus>('idle');
+  const [contextState, setContextState] = useState<
+    AudioContextState | 'none'
+  >('none');
   const [engineError, setEngineError] = useState('');
   const [engineVoices, setEngineVoices] = useState<number | null>(null);
   const [sampleStore, setSampleStore] = useState<SampleStore | null>(null);
@@ -153,12 +156,15 @@ export default function App() {
   const [micSupported] = useState<boolean>(() => micSupport());
   const engineRunningRef = useRef(false);
   const engineStartingRef = useRef(false);
+  const engineReadyRef = useRef(false);
+  const pendingStartNotesRef = useRef<Map<number, number>>(new Map());
   const sampleStorePromiseRef = useRef<Promise<SampleStore> | null>(null);
   const loadedSamplesRef = useRef<Set<string>>(new Set());
   const kitSyncRevRef = useRef(0);
   const latestRecordingIdRef = useRef<string | null>(null);
 
   useEffect(() => engine.onVoices(setEngineVoices), [engine]);
+  useEffect(() => engine.onContextState(setContextState), [engine]);
 
   const ensureSampleStore = useCallback((): Promise<SampleStore> => {
     let pending = sampleStorePromiseRef.current;
@@ -289,17 +295,52 @@ export default function App() {
         // a pad pressed as the first gesture plays the right sound.
         await syncKit();
         setEngineStatus('running');
+        // Replay notes still held from the startup gesture now that the patch
+        // and kit are loaded; the engine queue already flushed released notes.
         for (const [note, velocity] of heldRef.current) {
           playNote(note, velocity);
         }
+        pendingStartNotesRef.current.clear();
+        engineReadyRef.current = true;
       })
       .catch((err: unknown) => {
         engineStartingRef.current = false;
         engineRunningRef.current = false;
+        engineReadyRef.current = false;
+        pendingStartNotesRef.current.clear();
         setEngineStatus('error');
         setEngineError(errorText(err));
       });
   }, [engine, playNote, store, syncKit]);
+
+  // Touch starts the engine from pointerdown, which is not an activation for
+  // AudioContext.resume() in Chrome. Real activation events must call resume()
+  // so a context created suspended (and one suspended on background) resumes.
+  useEffect(() => {
+    const unlock = (): void => {
+      ensureEngine();
+      void engine.resume().catch(() => undefined);
+    };
+    const events = ['pointerup', 'touchend', 'click', 'keydown'] as const;
+    for (const type of events) {
+      window.addEventListener(type, unlock, { capture: true });
+    }
+    return () => {
+      for (const type of events) {
+        window.removeEventListener(type, unlock, { capture: true });
+      }
+    };
+  }, [engine, ensureEngine]);
+
+  useEffect(() => {
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible' && engineRunningRef.current) {
+        void engine.resume().catch(() => undefined);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [engine]);
 
   const handleNoteOn = useCallback(
     (note: number, velocity: number): void => {
@@ -317,6 +358,12 @@ export default function App() {
         sustainedRef.current = nextSustained;
         setSustainedNotes(new Set(nextSustained));
       }
+      if (!engineReadyRef.current) {
+        // Still starting: hold the note for the post-start replay, or flush
+        // it as a queued noteOn/noteOff pair if released first.
+        pendingStartNotesRef.current.set(note, velocity);
+        return;
+      }
       playNote(note, velocity);
     },
     [ensureEngine, playNote, store],
@@ -326,6 +373,8 @@ export default function App() {
   // is released; the engine receives the same note-off and sustain messages.
   const handleNoteOff = useCallback(
     (note: number): void => {
+      const pendingVelocity = pendingStartNotesRef.current.get(note);
+      pendingStartNotesRef.current.delete(note);
       if (heldRef.current.has(note)) {
         const next = new Map(heldRef.current);
         next.delete(note);
@@ -345,9 +394,14 @@ export default function App() {
         sustainedRef.current = nextSustained;
         setSustainedNotes(new Set(nextSustained));
       }
+      if (pendingVelocity !== undefined) {
+        // Released before startup finished: send the noteOn then noteOff so
+        // the engine queue delivers the quick first tap in order.
+        playNote(note, pendingVelocity);
+      }
       engine.noteOff(note);
     },
-    [engine],
+    [engine, playNote],
   );
 
   const handleSustain = useCallback(
@@ -487,8 +541,19 @@ export default function App() {
   // or when the worklet cannot run on this host, fall back to the held-note
   // count plus notes ringing under sustain.
   const soundingNotes = new Set<number>([...heldNotes, ...sustainedNotes]);
+  // Once startup finished, the real AudioContext state decides the status:
+  // 'running' only when the context is actually running, 'suspended' when it
+  // is started but suspended (e.g. Android after backgrounding).
+  const displayStatus: EngineStatus =
+    engineStatus === 'idle' ||
+    engineStatus === 'starting' ||
+    engineStatus === 'error'
+      ? engineStatus
+      : contextState === 'running'
+        ? 'running'
+        : 'suspended';
   const voiceCount =
-    engineStatus === 'running' && engineVoices !== null
+    displayStatus === 'running' && engineVoices !== null
       ? engineVoices
       : soundingNotes.size;
 
@@ -506,13 +571,15 @@ export default function App() {
           : 'memory';
 
   const statusText =
-    engineStatus === 'running'
+    displayStatus === 'running'
       ? 'Audio engine running.'
-      : engineStatus === 'starting'
-        ? 'Starting audio...'
-        : engineStatus === 'error'
-          ? `Audio unavailable: ${engineError}. UI works without sound.`
-          : 'Audio starts on the first click or key press.';
+      : displayStatus === 'suspended'
+        ? 'Tap or press a key to start audio.'
+        : displayStatus === 'starting'
+          ? 'Starting audio...'
+          : displayStatus === 'error'
+            ? `Audio unavailable: ${engineError}. UI works without sound.`
+            : 'Audio starts on the first click or key press.';
 
   return (
     <main className="fm1-app" onPointerDownCapture={() => ensureEngine()}>
@@ -564,11 +631,11 @@ export default function App() {
         </div>
         <p
           className={
-            engineStatus === 'error'
+            displayStatus === 'error'
               ? 'fm1-engine-status fm1-engine-status--error'
               : 'fm1-engine-status'
           }
-          data-engine-status={engineStatus}
+          data-engine-status={displayStatus}
           role="status"
         >
           {statusText}

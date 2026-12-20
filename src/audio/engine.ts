@@ -18,6 +18,8 @@ const PROCESSOR_NAME = 'fm1-processor';
 const SYNC_ID = 1;
 /** Generous cap for the worklet handshake; a real ack arrives in milliseconds. */
 const SYNC_TIMEOUT_MS = 10000;
+/** Cap for messages queued before the worklet node exists. */
+const MAX_QUEUED_MESSAGES = 512;
 
 export interface OfflineRender {
   left: Float32Array;
@@ -30,6 +32,12 @@ export interface Engine {
   send(message: WorkletMessage): void;
   /** Subscribe to the engine's active-voice count; returns an unsubscribe. */
   onVoices(listener: (count: number) => void): () => void;
+  /** Current AudioContext state, or 'none' before the context exists. */
+  getContextState(): AudioContextState | 'none';
+  /** Subscribe to AudioContext state changes; fires immediately on subscribe. */
+  onContextState(
+    listener: (state: AudioContextState | 'none') => void,
+  ): () => void;
   noteOn(note: number, velocity: number): void;
   noteOff(note: number): void;
   setPatch(patch: Patch): void;
@@ -51,6 +59,25 @@ export interface Engine {
     seconds: number,
     sampleRate: number,
   ): Promise<OfflineRender>;
+}
+
+function postToNode(
+  target: AudioWorkletNode,
+  message: WorkletMessage,
+  transfer?: Transferable[],
+): void {
+  if (transfer !== undefined && transfer.length > 0) {
+    target.port.postMessage(message, transfer);
+  } else {
+    target.port.postMessage(message);
+  }
+}
+
+function contextStateOf(context: AudioContext): AudioContextState {
+  // Stubbed contexts in tests may omit `state`; real AudioContexts always
+  // expose it, so an absent value means the context is usable.
+  const state = context.state as AudioContextState | undefined;
+  return state ?? 'running';
 }
 
 function nodeOptions(): AudioWorkletNodeOptions {
@@ -151,15 +178,26 @@ export function createEngine(): Engine {
   let node: AudioWorkletNode | null = null;
   let started: Promise<void> | null = null;
   let loadedModuleUrl: string | null = null;
+  let contextState: AudioContextState | 'none' = 'none';
   const voiceListeners = new Set<(count: number) => void>();
+  const contextStateListeners = new Set<
+    (state: AudioContextState | 'none') => void
+  >();
+  const queued: { message: WorkletMessage; transfer?: Transferable[] }[] = [];
+
+  const setContextState = (next: AudioContextState | 'none'): void => {
+    if (contextState === next) return;
+    contextState = next;
+    for (const listener of contextStateListeners) listener(next);
+  };
 
   const send = (message: WorkletMessage, transfer?: Transferable[]): void => {
-    if (node === null) return;
-    if (transfer !== undefined && transfer.length > 0) {
-      node.port.postMessage(message, transfer);
-    } else {
-      node.port.postMessage(message);
+    if (node === null) {
+      if (queued.length >= MAX_QUEUED_MESSAGES) queued.shift();
+      queued.push({ message, transfer });
+      return;
     }
+    postToNode(node, message, transfer);
   };
 
   const onVoices = (listener: (count: number) => void): (() => void) => {
@@ -169,11 +207,38 @@ export function createEngine(): Engine {
     };
   };
 
+  const onContextState = (
+    listener: (state: AudioContextState | 'none') => void,
+  ): (() => void) => {
+    contextStateListeners.add(listener);
+    listener(contextState);
+    return () => {
+      contextStateListeners.delete(listener);
+    };
+  };
+
   const start = (): Promise<void> => {
     if (started !== null) return started;
     started = (async () => {
       const audioContext = new AudioContext();
       ctx = audioContext;
+      if (typeof audioContext.addEventListener === 'function') {
+        audioContext.addEventListener('statechange', () => {
+          setContextState(contextStateOf(audioContext));
+        });
+      }
+      setContextState(contextStateOf(audioContext));
+      // Chrome creates the context suspended when the gesture that started it
+      // was a non-activation event (touch pointerdown). Kick resume() without
+      // awaiting it: Chrome keeps the promise pending until a later user
+      // activation, which would otherwise stall start().
+      if (contextStateOf(audioContext) !== 'running') {
+        try {
+          void audioContext.resume().catch(() => undefined);
+        } catch {
+          // Resume can fail until a real activation arrives; ignore here.
+        }
+      }
       if (loadedModuleUrl !== workletUrl) {
         await audioContext.audioWorklet.addModule(workletUrl);
         loadedModuleUrl = workletUrl;
@@ -190,11 +255,18 @@ export function createEngine(): Engine {
       };
       workletNode.connect(audioContext.destination);
       node = workletNode;
+      // Flush anything queued before the node existed, in send order, before
+      // start() resolves so an early first tap is not lost.
+      for (const item of queued) {
+        postToNode(workletNode, item.message, item.transfer);
+      }
+      queued.length = 0;
     })();
     started.catch(() => {
       started = null;
       ctx = null;
       node = null;
+      setContextState('none');
     });
     return started;
   };
@@ -211,6 +283,8 @@ export function createEngine(): Engine {
     start,
     send,
     onVoices,
+    getContextState: () => contextState,
+    onContextState,
     noteOn: (note, velocity) => send({ type: 'noteOn', note, velocity }),
     noteOff: (note) => send({ type: 'noteOff', note }),
     setPatch: (patch) => send({ type: 'patch', patch }),
