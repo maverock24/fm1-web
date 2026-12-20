@@ -27,6 +27,7 @@ timeout 180 git clone --depth 1 --branch 2020-09-05 https://github.com/freepats/
 timeout 120 npm pack @teropa/drumkit@1.1.0   # extracted into /tmp/fm1web-sample-src/teropa
 timeout 300 node scripts/build-samples.mjs --kit beat
 timeout 300 node scripts/build-samples.mjs --kit acoustic
+timeout 300 node scripts/build-samples.mjs --kit world
 ```
 
 `scripts/build-samples.mjs` runs the clones and `npm pack` itself when the source copy is missing,
@@ -82,12 +83,41 @@ cloned `freepats/world-percussion` tree (CC0 1.0 Universal).
 | p14 | 67 | Clap 2 | `samples/HandClap/01_05.flac` (world-percussion) | `public/samples/acoustic/p14.wav` | 32588 |
 | p15 | 68 | Clap 3 | `samples/HandClap/02_02.flac` (world-percussion) | `public/samples/acoustic/p15.wav` | 23566 |
 
-Byte totals: `beat` 562120 bytes (16 files), `acoustic` 732930 bytes (16 files); all kits 1295050
-bytes, under the 4 MiB (4194304 byte) limit.
+## `world` kit (FreePats World and Rare Percussion, CC0 1.0 Universal)
+
+All 16 pads come from `samples/` in the cloned `freepats/world-percussion` tree (branch
+`2020-09-05`, licence file `LICENSE.txt` contains "CC0 1.0 Universal",
+https://creativecommons.org/publicdomain/zero/1.0/). Pads were chosen from the groups in
+`WorldPercussion 20200905.sfz`; p04/p05 are two takes of the same low bongo (sfz `Bongo low (low
+velocity)`, seq_position 2 and 1) used as a round robin.
+
+| Pad | Note | Label | Source file | Output | Bytes |
+| --- | --- | --- | --- | --- | --- |
+| p00 | 53 | Clap | `samples/HandClap/01_03.flac` | `public/samples/world/p00.wav` | 27948 |
+| p01 | 54 | Cajon flamenco 1 | `samples/CajonFlamenco/101.flac` | `public/samples/world/p01.wav` | 34244 |
+| p02 | 55 | Cajon flamenco 3 | `samples/CajonFlamenco/217.flac` | `public/samples/world/p02.wav` | 25742 |
+| p03 | 56 | Bongo high | `samples/Bongos/1_01.flac` | `public/samples/world/p03.wav` | 60354 |
+| p04 | 57 | Bongo low 1 | `samples/Bongos/2_01.flac` | `public/samples/world/p04.wav` | 45060 |
+| p05 | 58 | Bongo low 2 | `samples/Bongos/2_06.flac` | `public/samples/world/p05.wav` | 46172 |
+| p06 | 59 | Conga high | `samples/HighConga/v2_01_01.flac` | `public/samples/world/p06.wav` | 64336 |
+| p07 | 60 | Conga low | `samples/LowConga/v3_01_01.flac` | `public/samples/world/p07.wav` | 63772 |
+| p08 | 61 | Darbuka doom | `samples/Darbuka/doom_01_01.flac` | `public/samples/world/p08.wav` | 69452 |
+| p09 | 62 | Darbuka tak | `samples/Darbuka/tak_02_01.flac` | `public/samples/world/p09.wav` | 50508 |
+| p10 | 63 | Darbuka pa | `samples/Darbuka/pa_03_01.flac` | `public/samples/world/p10.wav` | 53516 |
+| p11 | 64 | Claves | `samples/Claves/01.flac` | `public/samples/world/p11.wav` | 46286 |
+| p12 | 65 | Castanets | `samples/Castanets/01.flac` | `public/samples/world/p12.wav` | 27146 |
+| p13 | 66 | Maracas | `samples/Maracas/01_01.flac` | `public/samples/world/p13.wav` | 32796 |
+| p14 | 67 | Tambourine | `samples/Tambourine/01_01.flac` | `public/samples/world/p14.wav` | 28862 |
+| p15 | 68 | Egg shaker | `samples/EggShaker/slow_01.wav` | `public/samples/world/p15.wav` | 12186 |
+
+Byte totals: `beat` 562120 bytes (16 files), `acoustic` 732930 bytes (16 files), `world` 688380
+bytes (16 files); all kits 1983430 bytes, under the 4 MiB (4194304 byte) limit.
 
 ## Notes
 
 - CC0 sources need no attribution; provenance is recorded here so the claim is auditable.
+- `freepats/world-percussion` ships no cowbell or standalone shaker; the `world` kit's shaker role
+  is covered by the maracas (p13) and egg shaker (p15) pads.
 - `@teropa/drumkit` code is MIT; its npm tarball carries no LICENSE file, so the upstream copyright
   line is quoted in `THIRD-PARTY-NOTICES.md` and the version is pinned to 1.1.0. The README states the
   samples are from freesound.org (DWSD's Deep House Drum kit under Creative Commons Attribution, plus

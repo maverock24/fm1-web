@@ -1,6 +1,7 @@
 // Sample kit builder, runnable with plain Node 24:
 //   node scripts/build-samples.mjs --kit beat
 //   node scripts/build-samples.mjs --kit acoustic
+//   node scripts/build-samples.mjs --kit world
 // Fetches the licensed sources into SAMPLE_SRC (default /tmp/fm1web-sample-src),
 // asserts their licence files, converts the kit's 16 pads with ffmpeg to
 // public/samples/<kit>/pNN.wav (mono, 44100 Hz, s16, <= 0.8 s, trimmed and
@@ -164,6 +165,88 @@ export const KITS = {
       file: 'samples/HandClap/02_02.flac',
       src: 'world-percussion',
       trimSec: 0.4,
+    },
+  ],
+  world: [
+    {
+      file: 'samples/HandClap/01_03.flac',
+      src: 'world-percussion',
+      trimSec: 0.4,
+    },
+    {
+      file: 'samples/CajonFlamenco/101.flac',
+      src: 'world-percussion',
+      trimSec: 0.45,
+    },
+    {
+      file: 'samples/CajonFlamenco/217.flac',
+      src: 'world-percussion',
+      trimSec: 0.35,
+    },
+    {
+      file: 'samples/Bongos/1_01.flac',
+      src: 'world-percussion',
+      trimSec: 0.7,
+    },
+    {
+      file: 'samples/Bongos/2_01.flac',
+      src: 'world-percussion',
+      trimSec: 0.55,
+    },
+    {
+      file: 'samples/Bongos/2_06.flac',
+      src: 'world-percussion',
+      trimSec: 0.55,
+    },
+    {
+      file: 'samples/HighConga/v2_01_01.flac',
+      src: 'world-percussion',
+      trimSec: 0.75,
+    },
+    {
+      file: 'samples/LowConga/v3_01_01.flac',
+      src: 'world-percussion',
+      trimSec: 0.75,
+    },
+    {
+      file: 'samples/Darbuka/doom_01_01.flac',
+      src: 'world-percussion',
+      trimSec: 0.8,
+    },
+    {
+      file: 'samples/Darbuka/tak_02_01.flac',
+      src: 'world-percussion',
+      trimSec: 0.6,
+    },
+    {
+      file: 'samples/Darbuka/pa_03_01.flac',
+      src: 'world-percussion',
+      trimSec: 0.65,
+    },
+    {
+      file: 'samples/Claves/01.flac',
+      src: 'world-percussion',
+      trimSec: 0.55,
+    },
+    {
+      file: 'samples/Castanets/01.flac',
+      src: 'world-percussion',
+      trimSec: 0.35,
+    },
+    {
+      file: 'samples/Maracas/01_01.flac',
+      src: 'world-percussion',
+      trimSec: 0.4,
+    },
+    {
+      file: 'samples/Tambourine/01_01.flac',
+      src: 'world-percussion',
+      trimSec: 0.35,
+    },
+    {
+      file: 'samples/EggShaker/slow_01.wav',
+      src: 'world-percussion',
+      trimSec: 0.3,
     },
   ],
 };
