@@ -29,6 +29,49 @@ function allZeroFrom(samples: Float32Array, from: number): boolean {
   return true;
 }
 
+function tone(length: number, sampleRate: number, hz: number): Float32Array {
+  const pcm = new Float32Array(length);
+  for (let i = 0; i < length; i++) {
+    pcm[i] = 0.5 * Math.sin((2 * Math.PI * hz * i) / sampleRate);
+  }
+  return pcm;
+}
+
+function peakHzInRange(
+  samples: Float32Array,
+  sampleRate: number,
+  minHz: number,
+  maxHz: number,
+): number {
+  const n = samples.length;
+  const half = Math.floor(n / 2);
+  const first = Math.max(1, Math.floor((minHz * n) / sampleRate));
+  const last = Math.min(half - 1, Math.ceil((maxHz * n) / sampleRate));
+  let bestBin = first;
+  let bestMagnitude = -1;
+  for (let bin = first; bin <= last; bin++) {
+    const w = (2 * Math.PI * bin) / n;
+    const cos = Math.cos(w);
+    const sin = Math.sin(w);
+    const coeff = 2 * cos;
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = 0; i < n; i++) {
+      const s0 = samples[i] + coeff * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+    }
+    const real = s1 - s2 * cos;
+    const imag = s2 * sin;
+    const magnitude = real * real + imag * imag;
+    if (magnitude > bestMagnitude) {
+      bestMagnitude = magnitude;
+      bestBin = bin;
+    }
+  }
+  return (bestBin * sampleRate) / n;
+}
+
 describe('SamplePlayer one-shot playback', () => {
   it('declares a pool of eight voices', () => {
     expect(MAX_SAMPLE_VOICES).toBe(8);
@@ -186,6 +229,35 @@ describe('SamplePlayer one-shot playback', () => {
     player.stopAll();
     expect(player.activeCount).toBe(0);
     expect(player.render(16, 0).every((s) => Object.is(s, 0))).toBe(true);
+  });
+
+  it('resamples 44100 Hz PCM into a 48000 Hz render without changing pitch or duration', () => {
+    const player = new SamplePlayer(48000);
+    const pcm = tone(44100, 44100, 440);
+    player.load('tone', pcm, 44100);
+    expect(player.trigger('tone', { gain: 1, velocity: 127 }, 0)).toBe(true);
+
+    const out = player.render(48000, 0);
+    expect(out).toHaveLength(48000);
+    expect(player.activeCount).toBe(0);
+    expect(Math.abs(out[47999])).toBeGreaterThan(0.01);
+    const tail = player.render(16, 48000);
+    expect(tail.every((s) => Object.is(s, 0))).toBe(true);
+
+    const peak = peakHzInRange(out, 48000, 300, 600);
+    expect(Math.abs(peak - 440)).toBeLessThanOrEqual(2);
+  });
+
+  it('plays exact 1:1 samples without interpolation when source and render rates match', () => {
+    const player = new SamplePlayer(48000);
+    const pcm = ramp(100);
+    player.load('ramp', pcm, 48000);
+    player.trigger('ramp', { gain: 1, velocity: 127 }, 10);
+    const out = player.render(120, 0);
+    expect(out[10]).toBe(pcm[0]);
+    expect(out[11]).toBe(pcm[1]);
+    expect(out[109]).toBe(pcm[99]);
+    expect(Object.is(out[110], 0)).toBe(true);
   });
 
   it('never outputs NaN with non-finite inputs or PCM', () => {

@@ -2,7 +2,9 @@
 // OfflineAudioContext, numbers only and no audio device: an FM kit pad renders
 // non-silent and differs from the edit patch, a sample play starts at its exact
 // frame and ends in exact zeros, and setKit(null) restores the edit patch.
-// A sampleLoad transfers pcm.buffer, which detaches the sender's view.
+// A sampleLoad transfers pcm.buffer, which detaches the sender's view. Part
+// (d) fetches and decodes a shipped 44.1 kHz kit WAV in the browser, uploads
+// it through renderOffline and checks RMS scaling and transfer detachment.
 
 import { expect, test } from '@playwright/test';
 import type { Patch } from '../src/engine/types.ts';
@@ -82,6 +84,19 @@ interface KitStats {
     kitOffPeak: number;
     editPeak: number;
     maxAbsDiff: number;
+  };
+  decoded: {
+    decodedChannels: number;
+    decodedFrames: number;
+    decodedSampleRate: number;
+    decodedRms: number;
+    decodedPeak: number;
+    voiceFrames: number;
+    renderFrames: number;
+    renderedRms: number;
+    renderedPeak: number;
+    expectedRms: number;
+    detachedAfter: boolean;
   };
 }
 
@@ -311,12 +326,104 @@ test('kit pad, sample play and kit-off restore render offline', async ({
         maxAbsDiff: offMaxAbsDiff,
       };
 
+      // (d) Plan S12 item 4: fetch a shipped 44.1 kHz kit WAV, decode it in
+      // the browser, upload it through renderOffline and compare the rendered
+      // RMS with the decode's own RMS. The worklet mixes a sample at
+      // pcm * gain * (velocity / 127) * master (limiter is identity below its
+      // 0.8 knee; velocity 100 keeps the peak there) and resamples 44.1 kHz
+      // to the 48 kHz render rate.
+      const wavResponse = await fetch('/samples/beat/p00.wav');
+      if (!wavResponse.ok) {
+        throw new Error(
+          `fetch /samples/beat/p00.wav failed: HTTP ${wavResponse.status}`,
+        );
+      }
+      const wavBytes = await wavResponse.arrayBuffer();
+      const decodeContext = new OfflineAudioContext(1, 1, 44100);
+      const audioBuffer = await decodeContext.decodeAudioData(wavBytes);
+      const channels: Float32Array[] = [];
+      for (let c = 0; c < audioBuffer.numberOfChannels; c++) {
+        channels.push(audioBuffer.getChannelData(c));
+      }
+      let decodedFrames = channels[0].length;
+      for (let c = 1; c < channels.length; c++) {
+        decodedFrames = Math.min(decodedFrames, channels[c].length);
+      }
+      const decoded = new Float32Array(decodedFrames);
+      for (let i = 0; i < decodedFrames; i++) {
+        let sum = 0;
+        for (const channel of channels) sum += channel[i];
+        decoded[i] = sum / channels.length;
+      }
+      let decodedSumSq = 0;
+      let decodedPeak = 0;
+      for (let i = 0; i < decodedFrames; i++) {
+        const v = decoded[i];
+        decodedSumSq += v * v;
+        const a = Math.abs(v);
+        if (a > decodedPeak) decodedPeak = a;
+      }
+      const decodedRms = Math.sqrt(decodedSumSq / decodedFrames);
+      const velocity = 100;
+      const gain = 1;
+      const master = 1;
+      const upload = new Float32Array(decoded);
+      const voiceFrames = Math.ceil(
+        (decodedFrames * sampleRate) / audioBuffer.sampleRate,
+      );
+      const decodeRender = await renderOffline(
+        editPatch,
+        [
+          {
+            type: 'sampleLoad',
+            frame: 0,
+            id: 'e2e-wav',
+            pcm: upload,
+            sampleRate: audioBuffer.sampleRate,
+          },
+          {
+            type: 'samplePlay',
+            frame: 0,
+            id: 'e2e-wav',
+            velocity,
+            gain,
+          },
+        ],
+        (voiceFrames + 2048) / sampleRate,
+        sampleRate,
+      );
+      const decodedDetached = upload.buffer.byteLength === 0;
+      let renderedSumSq = 0;
+      let renderedPeak = 0;
+      for (let i = 0; i < voiceFrames; i++) {
+        const v = decodeRender.left[i];
+        renderedSumSq += v * v;
+        const a = Math.abs(v);
+        if (a > renderedPeak) renderedPeak = a;
+      }
+      const renderedRms = Math.sqrt(renderedSumSq / voiceFrames);
+      const expectedRms = decodedRms * gain * (velocity / 127) * master;
+      const decodedStats = {
+        decodedChannels: audioBuffer.numberOfChannels,
+        decodedFrames,
+        decodedSampleRate: audioBuffer.sampleRate,
+        decodedRms,
+        decodedPeak,
+        voiceFrames,
+        renderFrames: decodeRender.left.length,
+        renderedRms,
+        renderedPeak,
+        expectedRms,
+        detachedAfter: decodedDetached,
+      };
+
       return {
         workletPresent,
         addModuleResolved,
         fm,
         sample,
         kitOff,
+        decoded: decodedStats,
       };
     },
     SAMPLE_RATE,
@@ -330,6 +437,9 @@ test('kit pad, sample play and kit-off restore render offline', async ({
   );
   console.log(
     `S12 kitOff: kitOffPeak=${stats.kitOff.kitOffPeak.toFixed(4)} editPeak=${stats.kitOff.editPeak.toFixed(4)} maxDiff=${stats.kitOff.maxAbsDiff.toExponential(2)}`,
+  );
+  console.log(
+    `S12 decoded: sr=${stats.decoded.decodedSampleRate} frames=${stats.decoded.decodedFrames}->${stats.decoded.voiceFrames} rms=${stats.decoded.renderedRms.toFixed(4)} expected=${stats.decoded.expectedRms.toFixed(4)} detached=${stats.decoded.detachedAfter}`,
   );
 
   expect(
@@ -363,6 +473,10 @@ test('kit pad, sample play and kit-off restore render offline', async ({
   ).toBeLessThan(0.01);
   expect(stats.sample.tailNonZeroCount).toBe(0);
   expect(stats.sample.tailMaxAbs).toBe(0);
+  expect(
+    stats.sample.detachedAfter,
+    'sampleLoad transfer detaches the sender buffer',
+  ).toBe(true);
 
   // (c) Kit off restores the edit patch.
   expect(stats.kitOff.renderFrames).toBe(12000);
@@ -373,4 +487,20 @@ test('kit pad, sample play and kit-off restore render offline', async ({
     stats.kitOff.maxAbsDiff,
     `kit-off tail differs from edit render by up to ${stats.kitOff.maxAbsDiff.toExponential(2)}`,
   ).toBeLessThan(1e-6);
+
+  // (d) Decoded shipped WAV, RMS scaling and transfer detachment.
+  expect(stats.decoded.decodedSampleRate).toBe(44100);
+  expect(stats.decoded.decodedFrames).toBeGreaterThan(0);
+  expect(stats.decoded.decodedRms).toBeGreaterThan(0.01);
+  expect(stats.decoded.renderFrames).toBeGreaterThanOrEqual(
+    stats.decoded.voiceFrames,
+  );
+  expect(
+    stats.decoded.detachedAfter,
+    'WAV sampleLoad transfer detaches the sender buffer',
+  ).toBe(true);
+  expect(
+    Math.abs(stats.decoded.renderedRms - stats.decoded.expectedRms),
+    `rendered RMS ${stats.decoded.renderedRms.toFixed(4)} vs expected ${stats.decoded.expectedRms.toFixed(4)}`,
+  ).toBeLessThanOrEqual(stats.decoded.expectedRms * 0.1);
 });

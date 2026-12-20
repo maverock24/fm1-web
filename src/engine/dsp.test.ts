@@ -896,6 +896,38 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
   });
 });
 
+describe('Sample rate conversion', () => {
+  it('resamples a 44100 Hz tone to 48000 output frames at the same pitch', () => {
+    const pcm = new Float32Array(44100);
+    for (let i = 0; i < pcm.length; i++) {
+      pcm[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / 44100);
+    }
+    const kernel = makeKernel(48000);
+    kernel.handleEvent({
+      type: 'sampleLoad',
+      frame: 0,
+      id: 'tone',
+      pcm,
+      sampleRate: 44100,
+    });
+    kernel.handleEvent({
+      type: 'samplePlay',
+      frame: 0,
+      id: 'tone',
+      velocity: 127,
+      gain: 1,
+    });
+    const { left } = renderRange(kernel, 0, 48000);
+    expect(left).toHaveLength(48000);
+    expect(Math.abs(left[47999])).toBeGreaterThan(0.01);
+    const tail = renderRange(kernel, 48000, 16).left;
+    expect(allZero(tail)).toBe(true);
+
+    const peak = peakHzInRange(left, 48000, 300, 600);
+    expect(Math.abs(peak - 440)).toBeLessThanOrEqual(2);
+  });
+});
+
 const PURE_MODULES = [
   'types',
   'algorithms',

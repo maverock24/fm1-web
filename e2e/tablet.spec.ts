@@ -77,6 +77,26 @@ for (const viewportCase of VIEWPORTS) {
     test('layout keeps touch targets, LCD, keys and overflow in bounds', async ({
       page,
     }) => {
+      // Make sure the mic panel renders its supported idle buttons even in a
+      // browser without mediaDevices, so their touch targets are measured.
+      await page.addInitScript(() => {
+        const existing: unknown = navigator.mediaDevices;
+        if (
+          typeof existing === 'object' &&
+          existing !== null &&
+          typeof (existing as { getUserMedia?: unknown }).getUserMedia ===
+            'function'
+        ) {
+          return;
+        }
+        Object.defineProperty(navigator, 'mediaDevices', {
+          value: {
+            getUserMedia: (): Promise<never> =>
+              Promise.reject(new Error('stub: not called')),
+          },
+          configurable: true,
+        });
+      });
       await page.goto('/');
       const lcd = page.locator('.fm1-lcd');
       await expect(lcd).toBeVisible();
@@ -160,6 +180,28 @@ for (const viewportCase of VIEWPORTS) {
         expect(box.height, `white key ${index} height`).toBeGreaterThan(0);
       }
 
+      const micRecord = page.locator('[data-testid="mic-record"]');
+      await expect(micRecord, 'mic record button visible').toBeVisible();
+      const micButtons = page.locator('.fm1-mic button');
+      const micCount = await micButtons.count();
+      expect(micCount, 'mic button count').toBeGreaterThanOrEqual(1);
+      const micBoxes: Box[] = [];
+      for (let index = 0; index < micCount; index += 1) {
+        const item = micButtons.nth(index);
+        await expect(item, `mic button ${index} visible`).toBeVisible();
+        micBoxes.push(
+          requireBox(await item.boundingBox(), `mic button ${index}`),
+        );
+      }
+      for (const [index, box] of micBoxes.entries()) {
+        expect(box.width, `mic button ${index} width`).toBeGreaterThanOrEqual(
+          TOUCH_MIN,
+        );
+        expect(box.height, `mic button ${index} height`).toBeGreaterThanOrEqual(
+          TOUCH_MIN,
+        );
+      }
+
       const controls = page.locator('.fm1-controls');
       await expect(controls).toHaveCount(1);
       await expect(controls).toBeVisible();
@@ -169,7 +211,7 @@ for (const viewportCase of VIEWPORTS) {
       }
 
       console.log(
-        `[${viewportCase.name}] buttons ${minSize(buttonBoxes, 'width')}x${minSize(buttonBoxes, 'height')} dials ${minSize(dialBoxes, 'width')}x${minSize(dialBoxes, 'height')} wrappers ${minSize(encoderBoxes, 'width')}x${minSize(encoderBoxes, 'height')} whiteKeyW ${minSize(whiteBoxes, 'width')} keyRowH ${keyRowBox.height} lcd ${lcdBox.width}x${lcdBox.height} lcdRight ${lcdBox.x + lcdBox.width} controlsLeft ${controlsBox.x} scrollWidth ${overflow.scrollWidth}/${overflow.innerWidth}`,
+        `[${viewportCase.name}] buttons ${minSize(buttonBoxes, 'width')}x${minSize(buttonBoxes, 'height')} mic ${minSize(micBoxes, 'width')}x${minSize(micBoxes, 'height')} dials ${minSize(dialBoxes, 'width')}x${minSize(dialBoxes, 'height')} wrappers ${minSize(encoderBoxes, 'width')}x${minSize(encoderBoxes, 'height')} whiteKeyW ${minSize(whiteBoxes, 'width')} keyRowH ${keyRowBox.height} lcd ${lcdBox.width}x${lcdBox.height} lcdRight ${lcdBox.x + lcdBox.width} controlsLeft ${controlsBox.x} scrollWidth ${overflow.scrollWidth}/${overflow.innerWidth}`,
       );
     });
 

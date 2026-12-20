@@ -1,17 +1,27 @@
 // Pure one-shot PCM sample player for fm1-web. Bounded pool of
-// MAX_SAMPLE_VOICES voices, fixed-pitch 1:1 playback (one output frame per
-// stored sample frame), one-shot triggers with the oldest voice stolen when
-// the pool is full. No Web Audio, no DOM, no timers and no Math.random.
+// MAX_SAMPLE_VOICES voices, one-shot triggers with the oldest voice stolen
+// when the pool is full. Playback runs at the player's target render rate
+// (constructor argument, 44100 when omitted): a sample whose source sampleRate
+// equals that rate plays 1:1 with no interpolation, otherwise playback is
+// resampled linearly so its pitch and duration stay true across rates (for
+// example 44100 Hz kit WAVs inside a 48000 Hz AudioContext). No Web Audio, no
+// DOM, no timers and no Math.random.
 //
 // API notes (plan S8):
-// - load(id, pcm, sampleRate) replaces any existing sample for `id`;
-//   sampleRate is kept as metadata and does not resample playback.
+// - new SamplePlayer(targetSampleRate?) sets the rate render() outputs at;
+//   non-finite or non-positive values fall back to 44100.
+// - load(id, pcm, sampleRate) replaces any existing sample for `id`; frames
+//   are source-rate PCM frames and are resampled when sampleRate differs from
+//   the render rate.
 // - trigger(id, opts, frame) returns false for an unknown id, an empty buffer
-//   or an empty trimmed range; gain clamps to 0..1, velocity 0..127 maps to
-//   0..1. Non-finite inputs are treated as zero so the output stays NaN-free.
+//   or an empty trimmed range; trimStart/trimEnd are source PCM frame indices.
+//   Gain clamps to 0..1, velocity 0..127 maps to 0..1. Non-finite inputs are
+//   treated as zero so the output stays NaN-free.
 // - render(frames, startFrame?) returns a fresh mono buffer holding the mix
 //   beginning at absolute frame `startFrame` (or the internal counter when
 //   omitted) and drops voices at trimEnd, buffer end or the render boundary.
+//   A resampled voice lasts ceil((trimEnd - trimStart) * renderRate /
+//   sampleRate) output frames.
 // - stopAll() cuts every voice; unload(id) only removes the sample from the
 //   lookup table (already sounding voices keep their buffer reference).
 
@@ -34,6 +44,8 @@ interface SampleVoice {
   startFrame: number;
   trimStart: number;
   trimEnd: number;
+  /** Output frames the trimmed source lasts at the player's render rate. */
+  lengthFrames: number;
   /** gain * velocity, both already scaled to 0..1. */
   amp: number;
   seq: number;
@@ -63,10 +75,11 @@ function clampTrim(
 }
 
 function voiceEndFrame(voice: SampleVoice): number {
-  return voice.startFrame + (voice.trimEnd - voice.trimStart);
+  return voice.startFrame + voice.lengthFrames;
 }
 
 export class SamplePlayer {
+  private readonly renderSampleRate: number;
   private readonly samples = new Map<string, LoadedSample>();
   private readonly slots: (SampleVoice | null)[] = [];
   private cursor = 0;
@@ -74,11 +87,15 @@ export class SamplePlayer {
   /** Frame counter used when render() is called without an absolute start. */
   private renderFrame = 0;
 
-  constructor() {
+  constructor(targetSampleRate = 44100) {
+    this.renderSampleRate = sanitizeSampleRate(targetSampleRate);
     for (let i = 0; i < MAX_SAMPLE_VOICES; i++) this.slots.push(null);
   }
 
-  /** Store or replace the PCM for `id`; no resampling is performed. */
+  /**
+   * Store or replace the PCM for `id`. `sampleRate` is the PCM's source rate;
+   * playback resamples when it differs from the render rate.
+   */
   load(id: string, pcm: Float32Array, sampleRate: number): void {
     this.samples.set(id, {
       pcm,
@@ -138,11 +155,20 @@ export class SamplePlayer {
 
     const gain = clampUnit(opts.gain);
     const velocity = clampUnit(opts.velocity / 127);
+    const span = trimEnd - trimStart;
+    const lengthFrames =
+      sample.sampleRate === this.renderSampleRate
+        ? span
+        : Math.max(
+            1,
+            Math.ceil((span * this.renderSampleRate) / sample.sampleRate),
+          );
     this.slots[target] = {
       sample,
       startFrame: start,
       trimStart,
       trimEnd,
+      lengthFrames,
       amp: gain * velocity,
       seq: this.seq++,
     };
@@ -184,9 +210,27 @@ export class SamplePlayer {
       const voiceEnd = voiceEndFrame(voice);
       const from = Math.max(start, voice.startFrame);
       const to = Math.min(end, voiceEnd);
+      const exact = voice.sample.sampleRate === this.renderSampleRate;
+      const step = voice.sample.sampleRate / this.renderSampleRate;
       for (let abs = from; abs < to; abs++) {
-        const index = voice.trimStart + (abs - voice.startFrame);
-        const value = voice.sample.pcm[index];
+        let value: number;
+        if (exact) {
+          const index = voice.trimStart + (abs - voice.startFrame);
+          value = voice.sample.pcm[index];
+        } else {
+          const position =
+            voice.trimStart + (abs - voice.startFrame) * step;
+          if (position >= voice.trimEnd) continue;
+          const i0 = Math.floor(position);
+          const i1 =
+            i0 + 1 < voice.trimEnd ? i0 + 1 : voice.trimEnd - 1;
+          const frac = position - i0;
+          const raw0 = voice.sample.pcm[i0];
+          const raw1 = voice.sample.pcm[i1];
+          const a = Number.isFinite(raw0) ? raw0 : 0;
+          const b = Number.isFinite(raw1) ? raw1 : 0;
+          value = a + (b - a) * frac;
+        }
         if (Number.isFinite(value)) mixed[abs - start] += value * voice.amp;
       }
       if (end >= voiceEnd) this.slots[i] = null;

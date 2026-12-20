@@ -59,6 +59,17 @@
  *     .fm1-encoder-dial    encoder knob button, 44x44 hit box with a 32px
  *                          gradient disc drawn inside the content box
  *     .fm1-encoder-label   encoder caption
+ *   Microphone panel:
+ *     .fm1-mic             microphone panel layout (wrapping button row)
+ *     .fm1-mic-record      record button (44x44 via .fm1-mic button)
+ *     .fm1-mic-stop        stop button
+ *     .fm1-mic-assign      assign-to-pad button
+ *     .fm1-mic-status      capture status line
+ *     .fm1-mic-error       error status variant
+ *     .fm1-mic-take        saved take summary
+ *     .fm1-mic-assigned    assigned pad confirmation
+ *     .fm1-mic-notice      memory-only notice
+ *     .fm1-mic-unsupported unsupported-browser notice
  *
  * Breakpoints (min-width scoped so desktop keeps the base rules):
  *   max-width 699px   phone padding / status spacing
@@ -398,7 +409,8 @@ body {
 .fm1-button:focus-visible,
 .fm1-encoder-dial:focus-visible,
 .fm1-key:focus-visible,
-.fm1-pad:focus-visible {
+.fm1-pad:focus-visible,
+.fm1-mic button:focus-visible {
   outline: 2px solid #7dffb0;
   outline-offset: 2px;
 }
@@ -408,6 +420,51 @@ body {
   font-size: 9px;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.fm1-mic {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  max-width: 760px;
+  padding: 0 12px 12px;
+}
+
+.fm1-mic button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 12px;
+  color: #e8ece9;
+  font: inherit;
+  font-size: 11px;
+  background: #1c2420;
+  border: 1px solid #2c3a30;
+  border-radius: 3px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.fm1-mic button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.fm1-mic p {
+  width: 100%;
+  margin: 0;
+  color: #a8d5b5;
+  font-size: 10px;
+  text-align: center;
+}
+
+.fm1-mic-error {
+  color: #ffb4a8;
 }
 
 .fm1-app {

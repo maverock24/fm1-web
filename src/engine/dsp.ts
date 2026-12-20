@@ -107,7 +107,7 @@ export class Kernel {
     this.allocator = new Allocator(this.patch, this.sampleRate);
     this.arp = new Arpeggiator(toArpConfig(arp), this.sampleRate, 0);
     this.seq = new Sequencer(seqConfigOf(seq), this.sampleRate, 0);
-    this.samples = new SamplePlayer();
+    this.samples = new SamplePlayer(this.sampleRate);
   }
 
   /** Queue an event; events with equal frames keep their arrival order. */
