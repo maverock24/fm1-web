@@ -667,6 +667,7 @@ const PURE_MODULES = [
   'operator',
   'voice',
   'allocator',
+  'sample',
   'effects',
   'arp',
   'seq',
