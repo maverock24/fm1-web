@@ -111,8 +111,12 @@ function scaleDelays(base: readonly number[], sr: number): number[] {
   return lengths;
 }
 
-/** RBJ biquad lowpass / bandpass / highpass, processed in place. */
-function applyFilter(buffer: Float32Array, fx: FilterEffect, sr: number): void {
+interface Stepper {
+  step(x: number): number;
+}
+
+/** RBJ biquad lowpass / bandpass / highpass, one sample per call. */
+function makeFilterStepper(fx: FilterEffect, sr: number): Stepper {
   const cutoff = clampValue(fx.cutoff, 0, 107);
   const f0 = Math.min(filterCutoffHz(cutoff), sr * 0.45);
   const q = Math.max(0.5, clampValue(fx.q, 0, 10));
@@ -146,23 +150,21 @@ function applyFilter(buffer: Float32Array, fx: FilterEffect, sr: number): void {
 
   let z1 = 0;
   let z2 = 0;
-  for (let i = 0; i < buffer.length; i++) {
-    const x = buffer[i];
-    const y = b0 * x + z1;
-    z1 = b1 * x - a1 * y + z2;
-    z2 = b2 * x - a2 * y;
-    if (Number.isFinite(y)) {
-      buffer[i] = y;
-    } else {
-      buffer[i] = 0;
+  return {
+    step(x: number): number {
+      const y = b0 * x + z1;
+      z1 = b1 * x - a1 * y + z2;
+      z2 = b2 * x - a2 * y;
+      if (Number.isFinite(y)) return y;
       z1 = 0;
       z2 = 0;
-    }
-  }
+      return 0;
+    },
+  };
 }
 
 /** Schroeder reverb: four parallel feedback combs then two series allpasses. */
-function applyReverb(buffer: Float32Array, fx: ReverbEffect, sr: number): void {
+function makeReverbStepper(fx: ReverbEffect, sr: number): Stepper {
   const feedback = (clampValue(fx.decay, 0, 100) / 100) * 0.92;
   const mix = clampValue(fx.mix, 0, 100) / 100;
   const combLens = scaleDelays(combDelays(fx.type), sr);
@@ -175,33 +177,34 @@ function applyReverb(buffer: Float32Array, fx: ReverbEffect, sr: number): void {
   const nAp = apLens.length;
   const apG = 0.5;
 
-  for (let i = 0; i < buffer.length; i++) {
-    const x = buffer[i];
-    let sum = 0;
-    for (let k = 0; k < nComb; k++) {
-      const line = combBufs[k];
-      const idx = combIdx[k];
-      const delayed = line[idx];
-      line[idx] = x + feedback * delayed;
-      combIdx[k] = (idx + 1) % combLens[k];
-      sum += delayed;
-    }
-    let y = sum / nComb;
-    for (let k = 0; k < nAp; k++) {
-      const line = apBufs[k];
-      const idx = apIdx[k];
-      const delayed = line[idx];
-      const v = y + apG * delayed;
-      line[idx] = v;
-      apIdx[k] = (idx + 1) % apLens[k];
-      y = delayed - apG * v;
-    }
-    buffer[i] = x * (1 - mix) + y * mix;
-  }
+  return {
+    step(x: number): number {
+      let sum = 0;
+      for (let k = 0; k < nComb; k++) {
+        const line = combBufs[k];
+        const idx = combIdx[k];
+        const delayed = line[idx];
+        line[idx] = x + feedback * delayed;
+        combIdx[k] = (idx + 1) % combLens[k];
+        sum += delayed;
+      }
+      let y = sum / nComb;
+      for (let k = 0; k < nAp; k++) {
+        const line = apBufs[k];
+        const idx = apIdx[k];
+        const delayed = line[idx];
+        const v = y + apG * delayed;
+        line[idx] = v;
+        apIdx[k] = (idx + 1) % apLens[k];
+        y = delayed - apG * v;
+      }
+      return x * (1 - mix) + y * mix;
+    },
+  };
 }
 
 /** Feedback delay line: decay sets feedback, rate sets the delay time. */
-function applyDelay(buffer: Float32Array, fx: DelayEffect, sr: number): void {
+function makeDelayStepper(fx: DelayEffect, sr: number): Stepper {
   const feedback = (clampValue(fx.decay, 0, 100) / 100) * 0.95;
   const mix = clampValue(fx.mix, 0, 100) / 100;
   const delay = delayTimeSamples(fx.rate, sr);
@@ -209,22 +212,19 @@ function applyDelay(buffer: Float32Array, fx: DelayEffect, sr: number): void {
   const line = new Float64Array(len);
   let write = 0;
 
-  for (let i = 0; i < buffer.length; i++) {
-    const x = buffer[i];
-    const read = (write - delay + len) % len;
-    const delayed = line[read];
-    line[write] = x + feedback * delayed;
-    write = (write + 1) % len;
-    buffer[i] = x * (1 - mix) + delayed * mix;
-  }
+  return {
+    step(x: number): number {
+      const read = (write - delay + len) % len;
+      const delayed = line[read];
+      line[write] = x + feedback * delayed;
+      write = (write + 1) % len;
+      return x * (1 - mix) + delayed * mix;
+    },
+  };
 }
 
 /** Tanh waveshaper with a one-pole tone lowpass and an output level. */
-function applyDistortion(
-  buffer: Float32Array,
-  fx: DistortionEffect,
-  sr: number,
-): void {
+function makeDistortionStepper(fx: DistortionEffect, sr: number): Stepper {
   const gain = clampValue(fx.gain, 0, 100) / 100;
   const drive = 1 + 9 * gain;
   const tone = clampValue(fx.tone, 0, 100) / 100;
@@ -233,11 +233,13 @@ function applyDistortion(
   const level = clampValue(fx.level, 0, 100) / 100;
   let lp = 0;
 
-  for (let i = 0; i < buffer.length; i++) {
-    const shaped = Math.tanh(drive * buffer[i]);
-    lp += coeff * (shaped - lp);
-    buffer[i] = lp * level;
-  }
+  return {
+    step(x: number): number {
+      const shaped = Math.tanh(drive * x);
+      lp += coeff * (shaped - lp);
+      return lp * level;
+    },
+  };
 }
 
 /** Linear-interpolated read at a fractional delay behind the write head. */
@@ -256,7 +258,7 @@ function readDelay(
 }
 
 /** Two-voice chorus: two LFO-modulated delay taps mixed with the dry signal. */
-function applyChorus(buffer: Float32Array, fx: ChorusEffect, sr: number): void {
+function makeChorusStepper(fx: ChorusEffect, sr: number): Stepper {
   const rateHz = modRateHz(fx.freq);
   const depthMs = (clampValue(fx.depth, 0, 100) / 100) * 8;
   const mix = clampValue(fx.mix, 0, 100) / 100;
@@ -269,25 +271,26 @@ function applyChorus(buffer: Float32Array, fx: ChorusEffect, sr: number): void {
   let write = 0;
   let phase = 0;
 
-  for (let i = 0; i < buffer.length; i++) {
-    const x = buffer[i];
-    line[write] = x;
-    const mod1 = 0.5 + 0.5 * Math.sin(phase);
-    const mod2 = 0.5 + 0.5 * Math.sin(phase + Math.PI / 2);
-    const d1 = (base1Ms + depthMs * mod1) * framesPerMs;
-    const d2 = (base2Ms + depthMs * mod2) * framesPerMs;
-    const wet =
-      0.5 *
-      (readDelay(line, write, d1, len) + readDelay(line, write, d2, len));
-    buffer[i] = x * (1 - mix) + wet * mix;
-    write = (write + 1) % len;
-    phase += phaseInc;
-    if (phase >= 2 * Math.PI) phase -= 2 * Math.PI;
-  }
+  return {
+    step(x: number): number {
+      line[write] = x;
+      const mod1 = 0.5 + 0.5 * Math.sin(phase);
+      const mod2 = 0.5 + 0.5 * Math.sin(phase + Math.PI / 2);
+      const d1 = (base1Ms + depthMs * mod1) * framesPerMs;
+      const d2 = (base2Ms + depthMs * mod2) * framesPerMs;
+      const wet =
+        0.5 *
+        (readDelay(line, write, d1, len) + readDelay(line, write, d2, len));
+      write = (write + 1) % len;
+      phase += phaseInc;
+      if (phase >= 2 * Math.PI) phase -= 2 * Math.PI;
+      return x * (1 - mix) + wet * mix;
+    },
+  };
 }
 
 /** Four first-order allpass stages with one shared LFO-swept cutoff. */
-function applyPhaser(buffer: Float32Array, fx: PhaserEffect, sr: number): void {
+function makePhaserStepper(fx: PhaserEffect, sr: number): Stepper {
   const rateHz = modRateHz(fx.freq);
   const depth = clampValue(fx.depth, 0, 100) / 100;
   const mix = clampValue(fx.mix, 0, 100) / 100;
@@ -299,22 +302,100 @@ function applyPhaser(buffer: Float32Array, fx: PhaserEffect, sr: number): void {
   const ratio = fMax / fMin;
   let phase = 0;
 
-  for (let i = 0; i < buffer.length; i++) {
-    const x = buffer[i];
-    const sweep = 0.5 + 0.5 * depth * Math.sin(phase);
-    const fc = Math.min(fMin * Math.pow(ratio, sweep), sr * 0.45);
-    const t = Math.tan((Math.PI * fc) / sr);
-    const g = (1 - t) / (1 + t);
-    let y = x;
-    for (let k = 0; k < 4; k++) {
-      const out = g * y + stageIn[k] - g * stageOut[k];
-      stageIn[k] = y;
-      stageOut[k] = out;
-      y = out;
+  return {
+    step(x: number): number {
+      const sweep = 0.5 + 0.5 * depth * Math.sin(phase);
+      const fc = Math.min(fMin * Math.pow(ratio, sweep), sr * 0.45);
+      const t = Math.tan((Math.PI * fc) / sr);
+      const g = (1 - t) / (1 + t);
+      let y = x;
+      for (let k = 0; k < 4; k++) {
+        const out = g * y + stageIn[k] - g * stageOut[k];
+        stageIn[k] = y;
+        stageOut[k] = out;
+        y = out;
+      }
+      phase += phaseInc;
+      if (phase >= 2 * Math.PI) phase -= 2 * Math.PI;
+      return x * (1 - mix) + y * mix;
+    },
+  };
+}
+
+/**
+ * Stateful effects chain: keeps filter, reverb, delay, distortion, chorus and
+ * phaser state across `process` calls, so a signal rendered in blocks (for
+ * example 128-frame worklet blocks) matches one continuous render. Effects
+ * run in the fixed order filter -> reverb -> delay -> distortion -> chorus ->
+ * phaser; a bypassed effect contributes no stage. `setEffects` rebuilds the
+ * stages and resets their state.
+ */
+export class EffectsChain {
+  private sampleRate: number;
+  private steppers: Stepper[] = [];
+
+  constructor(effects: EffectsPatch, sampleRate: number) {
+    this.sampleRate = sanitizeSampleRate(sampleRate);
+    this.setEffects(effects);
+  }
+
+  setEffects(effects: EffectsPatch): void {
+    const sr = this.sampleRate;
+    const steppers: Stepper[] = [];
+    if (effects.filter.on) {
+      steppers.push(makeFilterStepper(effects.filter, sr));
     }
-    buffer[i] = x * (1 - mix) + y * mix;
-    phase += phaseInc;
-    if (phase >= 2 * Math.PI) phase -= 2 * Math.PI;
+    if (effects.reverb.on) {
+      steppers.push(makeReverbStepper(effects.reverb, sr));
+    }
+    if (effects.delay.on) {
+      steppers.push(makeDelayStepper(effects.delay, sr));
+    }
+    if (effects.distortion.on) {
+      steppers.push(makeDistortionStepper(effects.distortion, sr));
+    }
+    if (effects.chorus.on) {
+      steppers.push(makeChorusStepper(effects.chorus, sr));
+    }
+    if (effects.phaser.on) {
+      steppers.push(makePhaserStepper(effects.phaser, sr));
+    }
+    this.steppers = steppers;
+  }
+
+  get sampleRateHz(): number {
+    return this.sampleRate;
+  }
+
+  /**
+   * Process `frames` samples of `input` and return a new buffer; the input is
+   * not mutated. Each stage output is stored as Float32 (the same rounding a
+   * per-effect buffer pass produces) before it is fed to the next stage.
+   */
+  process(input: Float32Array, frames?: number): Float32Array {
+    const count = Math.max(
+      0,
+      Math.min(
+        input.length,
+        frames === undefined || !Number.isFinite(frames)
+          ? input.length
+          : Math.floor(frames),
+      ),
+    );
+    const out = new Float32Array(count);
+    const steppers = this.steppers;
+    const n = steppers.length;
+    for (let i = 0; i < count; i++) {
+      const value = input[i];
+      let x = Number.isFinite(value) ? value : 0;
+      for (let s = 0; s < n; s++) {
+        x = steppers[s].step(x);
+        out[i] = x;
+        x = out[i];
+      }
+      out[i] = x;
+    }
+    return out;
   }
 }
 
@@ -323,26 +404,14 @@ function applyPhaser(buffer: Float32Array, fx: PhaserEffect, sr: number): void {
  * distortion -> chorus -> phaser. Returns a new buffer; the input is not
  * mutated. Bypassed effects leave every sample unchanged, and non-finite
  * input samples or parameters are clamped so the output is always finite.
+ * This is a one-shot wrapper around a fresh `EffectsChain`; callers that
+ * render in blocks must keep an `EffectsChain` instead.
  */
 export function renderEffects(
   input: Float32Array,
   effects: EffectsPatch,
   sampleRate: number,
 ): Float32Array {
-  const frames = input.length;
-  const out = new Float32Array(frames);
-  for (let i = 0; i < frames; i++) {
-    const value = input[i];
-    out[i] = Number.isFinite(value) ? value : 0;
-  }
-  const sr = sanitizeSampleRate(sampleRate);
-
-  if (effects.filter.on) applyFilter(out, effects.filter, sr);
-  if (effects.reverb.on) applyReverb(out, effects.reverb, sr);
-  if (effects.delay.on) applyDelay(out, effects.delay, sr);
-  if (effects.distortion.on) applyDistortion(out, effects.distortion, sr);
-  if (effects.chorus.on) applyChorus(out, effects.chorus, sr);
-  if (effects.phaser.on) applyPhaser(out, effects.phaser, sr);
-
-  return out;
+  const chain = new EffectsChain(effects, sampleRate);
+  return chain.process(input, input.length);
 }

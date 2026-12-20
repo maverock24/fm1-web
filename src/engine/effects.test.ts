@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EffectsChain,
   delayTimeSamples,
   filterCutoffHz,
   renderEffects,
@@ -184,6 +185,45 @@ describe('renderEffects', () => {
       if (a[i] !== input[i]) differs = true;
     }
     expect(differs).toBe(true);
+  });
+
+  it('EffectsChain in 128-frame blocks equals one-shot renderEffects', () => {
+    const fx = allOff();
+    fx.filter = { on: true, type: 'lp', cutoff: 70, q: 1.5 };
+    // Reverb, delay and chorus all carry state, so a stateless per-block
+    // render would diverge from the one-shot render.
+    fx.reverb = { on: true, type: 'hall', decay: 60, mix: 40 };
+    fx.delay = { on: true, decay: 50, rate: 40, mix: 40 };
+    fx.chorus = { on: true, freq: 35, depth: 50, mix: 40 };
+    const total = 8192;
+    const input = new Float32Array(total);
+    for (let i = 0; i < 2048; i++) {
+      input[i] = 0.6 * Math.sin((2 * Math.PI * 330 * i) / SR);
+    }
+    input[0] = 0.9;
+
+    const oneShot = renderEffects(input, fx, SR);
+    const chain = new EffectsChain(fx, SR);
+    const blocked = new Float32Array(total);
+    for (let off = 0; off < total; off += 128) {
+      const chunk = chain.process(input.subarray(off, off + 128), 128);
+      blocked.set(chunk, off);
+    }
+
+    let maxDiff = 0;
+    for (let i = 0; i < total; i++) {
+      const diff = Math.abs(blocked[i] - oneShot[i]);
+      if (diff > maxDiff) maxDiff = diff;
+    }
+    // The block loop feeds the same per-sample steppers in the same order as
+    // the one-shot call, so equality should hold up to float ordering noise.
+    expect(maxDiff).toBeLessThanOrEqual(1e-6);
+    // A stateless per-block render would leave the 2048-sample tails zero.
+    let tailMax = 0;
+    for (let i = 4096; i < total; i++) {
+      tailMax = Math.max(tailMax, Math.abs(blocked[i]));
+    }
+    expect(tailMax).toBeGreaterThan(1e-4);
   });
 
   it('keeps an impulse through the full chain finite', () => {

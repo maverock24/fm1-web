@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { sixteenthStepFrames } from './arp.ts';
+import { delayTimeSamples } from './effects.ts';
 import { Kernel } from './dsp.ts';
 import { defaultPatch } from './patch.ts';
 import type {
@@ -248,6 +249,69 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
         expect(voices[0].startFrame).toBe(item.frame);
       }
     }
+  });
+
+  it('keeps effect tails across 128-frame blocks and matches a single render', () => {
+    const fx = silentEffects();
+    fx.reverb = { on: true, type: 'room', decay: 10, mix: 20 };
+    fx.delay = { on: true, decay: 40, rate: 20, mix: 80 };
+    fx.chorus = { on: true, freq: 30, depth: 40, mix: 30 };
+    const total = 128 * 64;
+    const block = 128;
+
+    // One single render of `total` frames.
+    const single = makeKernel(sampleRate, fx);
+    single.handleEvent({ type: 'noteOn', frame: 0, note: 69, velocity: 127 });
+    single.handleEvent({ type: 'noteOff', frame: 512, note: 69 });
+    const wholeLeft = new Float32Array(total);
+    const wholeRight = new Float32Array(total);
+    single.renderInto(wholeLeft, wholeRight, total, 0);
+
+    // The same events rendered in 128-frame blocks.
+    const blocked = makeKernel(sampleRate, fx);
+    blocked.handleEvent({ type: 'noteOn', frame: 0, note: 69, velocity: 127 });
+    blocked.handleEvent({ type: 'noteOff', frame: 512, note: 69 });
+    const blocksLeft = new Float32Array(total);
+    const blocksRight = new Float32Array(total);
+    for (let off = 0; off < total; off += block) {
+      const len = Math.min(block, total - off);
+      blocked.renderInto(
+        blocksLeft.subarray(off, off + len),
+        blocksRight.subarray(off, off + len),
+        len,
+        off,
+      );
+    }
+
+    let maxDiff = 0;
+    for (let i = 0; i < total; i++) {
+      const diff = Math.abs(blocksLeft[i] - wholeLeft[i]);
+      if (diff > maxDiff) maxDiff = diff;
+    }
+    // Block-wise and single renders run the same per-sample chain in the same
+    // order; the tolerance only covers float ordering noise.
+    expect(maxDiff).toBeLessThanOrEqual(1e-6);
+    expect(bytesOf(blocksRight)).toEqual(bytesOf(blocksLeft));
+
+    // The note is over well before 1000 frames, yet the block-wise render
+    // still has an echo tail after it.
+    expect(blocked.getVoices()).toHaveLength(0);
+    const noteEnd = 512 + 300;
+    const delay = delayTimeSamples(20, sampleRate);
+    const peakIn = (from: number, to: number): number => {
+      let m = 0;
+      for (let i = from; i < to && i < total; i++) {
+        m = Math.max(m, Math.abs(blocksLeft[i]));
+      }
+      return m;
+    };
+    // The echo of the note starts one delay time after the note started.
+    const echoPeak = peakIn(delay - 50, delay + 500);
+    expect(echoPeak).toBeGreaterThan(1e-3);
+    // The gap between the dry note and its echo is much quieter than the echo.
+    expect(echoPeak).toBeGreaterThan(
+      peakIn(noteEnd + 200, delay - 200) * 4,
+    );
   });
 
   it('holds a released note while sustain is down and releases on pedal-up', () => {

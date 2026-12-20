@@ -7,7 +7,7 @@ import { Allocator } from './allocator.ts';
 import type { VoiceSnapshot } from './allocator.ts';
 import { Arpeggiator } from './arp.ts';
 import type { ArpConfig, ArpEvent } from './arp.ts';
-import { renderEffects } from './effects.ts';
+import { EffectsChain } from './effects.ts';
 import { SEQ_STEPS, Sequencer } from './seq.ts';
 import type { SeqEvent } from './seq.ts';
 import type {
@@ -52,7 +52,7 @@ function finiteFrame(value: number): number {
 export class Kernel {
   private readonly sampleRate: number;
   private patch: Patch;
-  private effects: EffectsPatch;
+  private chain: EffectsChain;
   private allocator: Allocator;
   private readonly arp: Arpeggiator;
   private readonly seq: Sequencer;
@@ -68,7 +68,7 @@ export class Kernel {
   ) {
     this.sampleRate = sanitizeSampleRate(sampleRate);
     this.patch = patch;
-    this.effects = effects;
+    this.chain = new EffectsChain(effects, this.sampleRate);
     this.allocator = new Allocator(this.patch, this.sampleRate);
     this.arp = new Arpeggiator(toArpConfig(arp), this.sampleRate, 0);
     this.seq = new Sequencer(seqConfigOf(seq), this.sampleRate, 0);
@@ -101,8 +101,9 @@ export class Kernel {
    * Render `frames` samples starting at absolute frame `currentFrame`.
    * Queued events are applied at their exact frame; events already in the
    * past are applied at `currentFrame`. Arp and seq clocks advance on the
-   * same frame counter. The mono mix runs through the effects chain, the
-   * master level, and the same samples go to both output channels.
+   * same frame counter. The mono mix runs through the persistent effects
+   * chain (so effect tails carry across calls), the master level, and the
+   * same samples go to both output channels.
    */
   renderInto(
     left: Float32Array,
@@ -150,7 +151,7 @@ export class Kernel {
       frame += len;
     }
 
-    const processed = renderEffects(mono, this.effects, this.sampleRate);
+    const processed = this.chain.process(mono, count);
     for (let i = 0; i < count; i++) {
       let sample = processed[i];
       if (!Number.isFinite(sample)) sample = 0;
@@ -207,7 +208,8 @@ export class Kernel {
         this.replaceAllocator();
         break;
       case 'setEffects':
-        this.effects = ev.effects;
+        // Rebuild the chain so the new patch starts with clean effect state.
+        this.chain = new EffectsChain(ev.effects, this.sampleRate);
         break;
       case 'arp':
         this.arp.setConfig(toArpConfig(ev.arp));
