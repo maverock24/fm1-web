@@ -21,19 +21,41 @@ export interface Preset extends Patch {
 /** Slots per bank; 4 banks x 32 = 128 presets in slot order. */
 export const SLOTS_PER_BANK = 32;
 
+/** Slots per family: each bank holds two families. */
+export const PER_FAMILY = SLOTS_PER_BANK / 2;
+
+/** Families in each bank, low half then high half, in bank order. */
+export const BANK_LAYOUT: readonly (readonly PresetCategory[])[] = [
+  ['basses', 'leads'],
+  ['keys', 'pads'],
+  ['plucks', 'brass'],
+  ['bells', 'fx'],
+];
+
+/** All family names flattened in bank order. */
+export const PRESET_FAMILIES: readonly PresetCategory[] = BANK_LAYOUT.flat();
+
+const FAMILY_PRESETS: Readonly<Record<PresetCategory, readonly Preset[]>> = {
+  basses: BASSES,
+  leads: LEADS,
+  keys: KEYS,
+  pads: PADS,
+  plucks: PLUCKS,
+  brass: BRASS,
+  bells: BELLS,
+  fx: FX,
+};
+
 /**
- * The four banks of 32 presets in slot order:
+ * The banks of presets in slot order, one per BANK_LAYOUT row:
  * bank 1 = basses + leads, bank 2 = keys + pads,
  * bank 3 = plucks + brass, bank 4 = bells + fx.
  */
-export const BANKS: readonly (readonly Preset[])[] = [
-  [...BASSES, ...LEADS],
-  [...KEYS, ...PADS],
-  [...PLUCKS, ...BRASS],
-  [...BELLS, ...FX],
-];
+export const BANKS: readonly (readonly Preset[])[] = BANK_LAYOUT.map((bank) =>
+  bank.flatMap((family) => FAMILY_PRESETS[family]),
+);
 
-/** All 128 presets flattened in slot order (slot = bank * 32 + index). */
+/** All presets flattened in slot order (slot = bank * 32 + index). */
 export const PRESETS: readonly Preset[] = BANKS.flat();
 
 /** Return the preset for a 0-based slot (0..127); throws on bad slots. */

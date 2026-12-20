@@ -1,29 +1,25 @@
 // Clean-room preset bank check, runnable with plain Node 24 (types stripped):
 //   node scripts/check-presets.mjs
-// Asserts 128 presets, 4 banks of 32, every patch valid with zero errors,
-// unique names <= 10 characters, unique serialized parameter sets and 16
-// slots per family. Prints one summary line and exits non-zero on failure.
+// Asserts the bank layout, every patch valid with zero errors, unique names
+// <= 10 characters, unique serialized parameter sets and PER_FAMILY slots
+// per family. Prints one summary line and exits non-zero on failure.
 
 import { validatePatch } from '../src/engine/patch.ts';
 import {
+  BANK_LAYOUT,
   BANKS,
+  PER_FAMILY,
   PRESETS,
+  PRESET_FAMILIES,
   SLOTS_PER_BANK,
   getCategory,
   getPreset,
 } from '../src/engine/presets/index.ts';
 
-const EXPECTED_PRESETS = 128;
-const EXPECTED_BANKS = 4;
-const EXPECTED_FAMILIES = 8;
-const EXPECTED_PER_FAMILY = 16;
+const EXPECTED_BANKS = BANK_LAYOUT.length;
+const EXPECTED_PRESETS = EXPECTED_BANKS * SLOTS_PER_BANK;
+const EXPECTED_FAMILIES = PRESET_FAMILIES.length;
 const MAX_NAME_LENGTH = 10;
-const BANK_LAYOUT = [
-  ['basses', 'leads'],
-  ['keys', 'pads'],
-  ['plucks', 'brass'],
-  ['bells', 'fx'],
-];
 
 const failures = [];
 
@@ -101,7 +97,7 @@ PRESETS.forEach((preset, slot) => {
   );
 
   const bankIndex = Math.floor(slot / SLOTS_PER_BANK);
-  const half = slot % SLOTS_PER_BANK < EXPECTED_PER_FAMILY ? 0 : 1;
+  const half = slot % SLOTS_PER_BANK < PER_FAMILY ? 0 : 1;
   const expectedCategory = BANK_LAYOUT[bankIndex]?.[half];
   if (preset.category !== expectedCategory) {
     fail(
@@ -120,21 +116,19 @@ PRESETS.forEach((preset, slot) => {
 if (familyCounts.size !== EXPECTED_FAMILIES) {
   fail(`expected ${EXPECTED_FAMILIES} families, got ${familyCounts.size}`);
 }
-for (const category of BANK_LAYOUT.flat()) {
+for (const category of PRESET_FAMILIES) {
   const count = familyCounts.get(category) ?? 0;
-  if (count !== EXPECTED_PER_FAMILY) {
-    fail(
-      `family ${category} has ${count} slots, expected ${EXPECTED_PER_FAMILY}`,
-    );
+  if (count !== PER_FAMILY) {
+    fail(`family ${category} has ${count} slots, expected ${PER_FAMILY}`);
   }
 }
 for (const category of familyCounts.keys()) {
-  if (!BANK_LAYOUT.flat().includes(category)) {
+  if (!PRESET_FAMILIES.includes(category)) {
     fail(`unknown family ${category}`);
   }
 }
 
-for (const badSlot of [-1, 128, 1.5, Number.NaN]) {
+for (const badSlot of [-1, PRESETS.length, 1.5, Number.NaN]) {
   let threw = false;
   try {
     getPreset(badSlot);
@@ -153,7 +147,7 @@ if (failures.length > 0) {
 } else {
   console.log(
     `presets ok: ${PRESETS.length} presets, ${BANKS.length} banks x ${SLOTS_PER_BANK} slots, ` +
-      `${familyCounts.size} families x ${EXPECTED_PER_FAMILY} slots, ` +
+      `${familyCounts.size} families x ${PER_FAMILY} slots, ` +
       `names unique ${names.size}/${PRESETS.length} (<=${MAX_NAME_LENGTH} chars), ` +
       `parameter sets unique ${parameterSets.size}/${PRESETS.length}, ` +
       `validatePatch errors 0`,

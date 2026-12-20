@@ -1,39 +1,27 @@
-// Structural and audible checks for the clean-room preset bank: 128 presets
-// in 4 banks of 32, valid patches, unique names, no duplicate parameter sets,
-// 16 slots per family, and 0.5 s of every preset rendered through Kernel at
-// 44100 Hz with peak > 0.01. Numbers only: no audibility claims.
+// Structural and audible checks for the clean-room preset bank, derived from
+// BANK_LAYOUT: valid patches, unique names, no duplicate parameter sets,
+// PER_FAMILY slots per family, and 0.5 s of every preset rendered through
+// Kernel at 44100 Hz with peak > 0.01. Numbers only: no audibility claims.
 
 import { describe, expect, it } from 'vitest';
 import { Kernel } from './dsp.ts';
 import { validatePatch } from './patch.ts';
 import {
+  BANK_LAYOUT,
   BANKS,
+  PER_FAMILY,
   PRESETS,
+  PRESET_FAMILIES,
   SLOTS_PER_BANK,
   getCategory,
   getPreset,
 } from './presets/index.ts';
-import type { PresetCategory } from './presets/index.ts';
 import type { ArpPatch, EffectsPatch, SeqPatch } from './types.ts';
 
 const SAMPLE_RATE = 44100;
 const RENDER_FRAMES = SAMPLE_RATE / 2;
-const FAMILIES: readonly PresetCategory[] = [
-  'basses',
-  'leads',
-  'keys',
-  'pads',
-  'plucks',
-  'brass',
-  'bells',
-  'fx',
-];
-const BANK_LAYOUT: readonly (readonly PresetCategory[])[] = [
-  ['basses', 'leads'],
-  ['keys', 'pads'],
-  ['plucks', 'brass'],
-  ['bells', 'fx'],
-];
+const EXPECTED_BANKS = BANK_LAYOUT.length;
+const EXPECTED_PRESETS = EXPECTED_BANKS * SLOTS_PER_BANK;
 
 function silentEffects(): EffectsPatch {
   return {
@@ -72,35 +60,44 @@ function paramsKey(patch: (typeof PRESETS)[number]): string {
 }
 
 describe('clean-room preset bank structure', () => {
-  it('holds 128 presets in 4 banks of 32 slots', () => {
+  it(`holds ${EXPECTED_PRESETS} presets in ${EXPECTED_BANKS} banks of ${SLOTS_PER_BANK} slots`, () => {
     expect(SLOTS_PER_BANK).toBe(32);
-    expect(BANKS).toHaveLength(4);
+    expect(BANKS).toHaveLength(EXPECTED_BANKS);
     for (const bank of BANKS) {
       expect(bank).toHaveLength(SLOTS_PER_BANK);
     }
-    expect(PRESETS).toHaveLength(128);
+    expect(PRESETS).toHaveLength(EXPECTED_PRESETS);
     expect(BANKS.flat()).toEqual([...PRESETS]);
   });
 
-  it('orders banks by family: basses+leads, keys+pads, plucks+brass, bells+fx', () => {
+  it('first four banks keep the v1 family order', () => {
+    expect(BANK_LAYOUT.slice(0, 4)).toEqual([
+      ['basses', 'leads'],
+      ['keys', 'pads'],
+      ['plucks', 'brass'],
+      ['bells', 'fx'],
+    ]);
+  });
+
+  it('orders banks by family per BANK_LAYOUT', () => {
     BANKS.forEach((bank, bankIndex) => {
       const expected = BANK_LAYOUT[bankIndex];
-      expect(bank).toHaveLength(32);
+      expect(bank).toHaveLength(SLOTS_PER_BANK);
       for (let i = 0; i < bank.length; i++) {
-        const want = i < 16 ? expected[0] : expected[1];
+        const want = i < PER_FAMILY ? expected[0] : expected[1];
         expect(bank[i].category, `bank ${bankIndex + 1} slot ${i}`).toBe(want);
       }
     });
   });
 
-  it('has 16 slots in every one of the 8 families', () => {
+  it(`has ${PER_FAMILY} slots in every one of the ${PRESET_FAMILIES.length} families`, () => {
     const counts = new Map<string, number>();
     for (const preset of PRESETS) {
       counts.set(preset.category, (counts.get(preset.category) ?? 0) + 1);
     }
-    expect(counts.size).toBe(FAMILIES.length);
-    for (const family of FAMILIES) {
-      expect(counts.get(family), `family ${family}`).toBe(16);
+    expect(counts.size).toBe(PRESET_FAMILIES.length);
+    for (const family of PRESET_FAMILIES) {
+      expect(counts.get(family), `family ${family}`).toBe(PER_FAMILY);
     }
   });
 
@@ -147,7 +144,7 @@ describe('clean-room preset bank structure', () => {
       expect(getCategory({ ...preset })).toBe(preset.category);
     });
     expect(() => getPreset(-1)).toThrow(RangeError);
-    expect(() => getPreset(128)).toThrow(RangeError);
+    expect(() => getPreset(PRESETS.length)).toThrow(RangeError);
     expect(() => getPreset(0.5)).toThrow(RangeError);
     const outsider = { ...getPreset(0), name: 'OUTSIDER' };
     expect(getCategory(outsider)).toBeNull();
@@ -191,7 +188,7 @@ describe('clean-room preset bank rendering', () => {
     }
     const loudest = results.reduce((a, b) => (b.peak > a.peak ? b : a));
     const quietest = results.reduce((a, b) => (b.peak < a.peak ? b : a));
-    expect(results).toHaveLength(128);
+    expect(results).toHaveLength(PRESETS.length);
     expect(
       results.filter((r) => !r.finite).map((r) => r.name),
       'non-finite samples',
