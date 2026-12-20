@@ -36,6 +36,10 @@
  *     .fm1-op-role         CARRIER or MOD tag
  *     .fm1-op-freq         ratio / fixed frequency readout
  *     .fm1-feedback-badge  FB marker on the feedback operator
+ *   PRESETS page:
+ *     .fm1-presets         preset browser page section
+ *     .fm1-preset-list     scrollable 32-row preset list
+ *     .fm1-preset-row      one preset name row
  *   Device controls (S17):
  *     .fm1-key-row         relative row of keys
  *     .fm1-key             one white key (absolute black keys overlay)
@@ -212,6 +216,12 @@ body {
 
 .fm1-feedback-badge {
   justify-self: start;
+}
+
+.fm1-preset-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .fm1-key-row {

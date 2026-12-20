@@ -1,9 +1,10 @@
-// PRESETS page of the LCD: the bank (1..4) and slot of the selected preset,
+// PRESETS page of the LCD: the bank (1..8) and slot of the selected preset,
 // the 32 clean-room preset names of the current bank with the selected one
 // highlighted, a user marker on saved slots, and the SAVE hint or saved
 // confirmation. English labels only.
 
 import { BANKS, SLOTS_PER_BANK } from '../../engine/presets/index.ts';
+import { PRESET_SLOT_COUNT } from '../../state/store.ts';
 import type { StoreState } from '../../state/store.ts';
 
 export interface PresetsPageProps {
@@ -13,7 +14,7 @@ export interface PresetsPageProps {
 export function PresetsPage({ state }: PresetsPageProps) {
   const bankCount = BANKS.length;
   const slot = Math.min(
-    bankCount * SLOTS_PER_BANK - 1,
+    PRESET_SLOT_COUNT - 1,
     Math.max(0, state.selectedSlot),
   );
   const bankIndex = Math.min(

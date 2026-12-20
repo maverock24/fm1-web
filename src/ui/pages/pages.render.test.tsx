@@ -465,6 +465,7 @@ describe('Lcd PRESETS page', () => {
     const html = renderToStaticMarkup(<Lcd page="PRESETS" state={state} />);
     expect(html).toContain('data-page="PRESETS"');
     expect(html).toContain('data-bank="1"');
+    expect(html).toContain('data-bank-count="8"');
     expect(html).toContain('data-field="bank">1/8<');
     expect(html).toContain('data-field="slot">1<');
     expect(html.split('data-slot-index="').length - 1).toBe(32);
@@ -514,5 +515,18 @@ describe('Lcd PRESETS page', () => {
       'data-slot-index="34" data-selected="true"',
     );
     expect(html).not.toContain('>SUB GLASS<');
+  });
+
+  it('puts row 33 in bank 2 when selectedSlot is 32', () => {
+    const state = stubState('PRESETS', {}, { selectedSlot: 32 });
+    const html = renderToStaticMarkup(<Lcd page="PRESETS" state={state} />);
+    expect(html).toContain('data-bank="2"');
+    expect(html).toContain('data-field="bank">2/8<');
+    expect(html).toContain('data-field="slot">1<');
+    expect(html).toContain('data-bank-size="32"');
+    expect(html).toContain(`>${PRESETS[32].name}<`);
+    expect(html).toContain(
+      'data-slot-index="33" data-selected="true"',
+    );
   });
 });

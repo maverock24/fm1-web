@@ -30,8 +30,9 @@
 //   SEQ       KNOB1 bank 0..1, KNOB2 cursor step 0..15 (wraps),
 //             KNOB3 cursor note (rest at -1, then 0..127),
 //             KNOB4 cursor velocity 1..127
-//   PRESETS   KNOB1 preset slot 0..127 (selects and loads), KNOB2 feedback,
-//             KNOB3 transpose, KNOB4 master level
+//   PRESETS   KNOB1 bank 0..7 (wraps, keeps the slot in the bank),
+//             KNOB2 slot in bank 0..31 (wraps, keeps the bank),
+//             KNOB3 feedback, KNOB4 transpose
 
 import { useEffect, useRef } from 'react';
 import type {
@@ -39,6 +40,7 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from 'react';
 import { ARP_MODES } from '../engine/arp.ts';
+import { BANKS, SLOTS_PER_BANK } from '../engine/presets/index.ts';
 import { SEQ_STEPS } from '../engine/seq.ts';
 import type { OperatorPatch, Patch } from '../engine/types.ts';
 import type { PageId, StoreAction, StoreState } from '../state/store.ts';
@@ -117,7 +119,7 @@ export const KNOB_MAPPING: Readonly<
   GLO: ['master level', 'transpose', 'effect channel', 'pitch bend range'],
   ARP: ['mode', 'octave', 'gate', 'tempo'],
   SEQ: ['bank', 'cursor step', 'cursor note', 'cursor velocity'],
-  PRESETS: ['preset slot', 'feedback', 'transpose', 'master level'],
+  PRESETS: ['bank', 'slot', 'feedback', 'transpose'],
 };
 
 function clampInt(value: number, min: number, max: number): number {
@@ -131,6 +133,31 @@ function clampNumber(value: number, min: number, max: number): number {
 function wrapInt(value: number, min: number, max: number): number {
   const span = max - min + 1;
   return ((((value - min) % span) + span) % span) + min;
+}
+
+/**
+ * Pure target slot for a PRESETS-page KNOB step. KNOB1 (knob 0) moves the
+ * bank and wraps 0..BANKS.length-1 while keeping the slot inside the bank;
+ * KNOB2 (knob 1) moves the slot inside the bank and wraps
+ * 0..SLOTS_PER_BANK-1 while keeping the bank. Other knobs leave the slot
+ * unchanged.
+ */
+export function presetKnobTarget(
+  slot: number,
+  knob: number,
+  delta: number,
+): number {
+  const bank = Math.floor(slot / SLOTS_PER_BANK);
+  const slotInBank = slot % SLOTS_PER_BANK;
+  if (knob === 0) {
+    const nextBank = wrapInt(bank + delta, 0, BANKS.length - 1);
+    return nextBank * SLOTS_PER_BANK + slotInBank;
+  }
+  if (knob === 1) {
+    const nextSlot = wrapInt(slotInBank + delta, 0, SLOTS_PER_BANK - 1);
+    return bank * SLOTS_PER_BANK + nextSlot;
+  }
+  return slot;
 }
 
 function stepMasterLevel(current: number, delta: number): number {
@@ -464,23 +491,15 @@ function knobAction(
       };
     }
     case 'PRESETS': {
-      if (knob === 0) {
-        return {
-          type: 'selectPreset',
-          slot: wrapInt(
-            state.selectedSlot + delta,
-            0,
-            PRESET_SLOT_COUNT - 1,
-          ),
-        };
-      }
-      if (knob === 1) {
+      // KNOB1 (bank) and KNOB2 (slot in bank) are handled in stepKnob
+      // through presetKnobTarget so the wrap rules live in one place.
+      if (knob === 2) {
         return {
           type: 'setFeedback',
           value: clampInt(state.edit.feedback + delta, 0, 7),
         };
       }
-      if (knob === 2) {
+      if (knob === 3) {
         return {
           type: 'editPatch',
           value: {
@@ -488,12 +507,7 @@ function knobAction(
           },
         };
       }
-      return {
-        type: 'setSettings',
-        value: {
-          masterLevel: stepMasterLevel(state.settings.masterLevel, delta),
-        },
-      };
+      return null;
     }
   }
 }
@@ -629,21 +643,19 @@ function knobRange(page: PageId, knob: number, state: StoreState): EncoderRange 
         max: SEQ_VELOCITY_MAX,
       };
     }
-    case 'PRESETS':
-      if (knob === 0) {
+    case 'PRESETS': {
+      const bank = Math.floor(state.selectedSlot / SLOTS_PER_BANK);
+      if (knob === 0) return { value: bank, min: 0, max: BANKS.length - 1 };
+      if (knob === 1) {
         return {
-          value: state.selectedSlot,
+          value: state.selectedSlot % SLOTS_PER_BANK,
           min: 0,
-          max: PRESET_SLOT_COUNT - 1,
+          max: SLOTS_PER_BANK - 1,
         };
       }
-      if (knob === 1) return { value: state.edit.feedback, min: 0, max: 7 };
-      if (knob === 2) return { value: state.edit.transpose, min: -24, max: 24 };
-      return {
-        value: state.settings.masterLevel,
-        min: MASTER_LEVEL_MIN,
-        max: MASTER_LEVEL_MAX,
-      };
+      if (knob === 2) return { value: state.edit.feedback, min: 0, max: 7 };
+      return { value: state.edit.transpose, min: -24, max: 24 };
+    }
   }
 }
 
@@ -807,6 +819,13 @@ export function Controls({
   };
 
   const stepKnob = (knob: number, delta: number): void => {
+    if (state.page === 'PRESETS' && (knob === 0 || knob === 1)) {
+      dispatch({
+        type: 'selectPreset',
+        slot: presetKnobTarget(state.selectedSlot, knob, delta),
+      });
+      return;
+    }
     const action = knobAction(state.page, knob, delta, state);
     if (action !== null) dispatch(action);
   };
