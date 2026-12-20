@@ -1,7 +1,7 @@
 // S17 browser proof: the device surface carries the 14 panel buttons, 7
 // encoders and 27 keys (F3 to G5) with the research Q4 labels; pointer and
 // laptop-keyboard presses move the voice count readout to 1 and back to 0;
-// HOME plus the page buttons reach all nine LCD pages; dragging the
+// HOME plus the page buttons reach all ten LCD pages; dragging the
 // ALGORITHM encoder up changes the displayed algorithm number. No audibility
 // claims.
 
@@ -219,7 +219,7 @@ test('laptop keyboard z plays C4 and returns to 0 on keyup', async ({
   await expect(statusVoices).toHaveText('0');
 });
 
-test('HOME and the page buttons reach all nine LCD pages', async ({ page }) => {
+test('HOME and the page buttons reach all ten LCD pages', async ({ page }) => {
   await page.goto('/');
   const lcd = page.locator('.fm1-lcd');
 
@@ -247,9 +247,15 @@ test('HOME and the page buttons reach all nine LCD pages', async ({ page }) => {
   await page.locator('[data-control="SEL"]').click();
   await expect(lcd).toHaveAttribute('data-page', 'ALGORITHM');
 
-  // SELECT encoder click cycles forward as well: ALGORITHM -> ENV.
-  await page.getByRole('slider', { name: 'SELECT', exact: true }).click();
+  // SELECT encoder click cycles forward as well: ALGORITHM -> ENV -> ... -> KIT.
+  const select = page.getByRole('slider', { name: 'SELECT', exact: true });
+  await select.click();
   await expect(lcd).toHaveAttribute('data-page', 'ENV');
+  const selectToKit: ReadonlyArray<string> = ['LFO', 'FX', 'GLO', 'ARP', 'KIT'];
+  for (const pageId of selectToKit) {
+    await select.click();
+    await expect(lcd).toHaveAttribute('data-page', pageId);
+  }
 });
 
 test('dragging the ALGORITHM encoder up changes the algorithm number', async ({

@@ -882,6 +882,32 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
     expect(bytesOf(left)).toEqual(bytesOf(right));
   });
 
+  it('counts a sounding sample voice until it finishes', () => {
+    const pcm = new Float32Array(64).fill(0.25);
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({
+      type: 'sampleLoad',
+      frame: 0,
+      id: 'probe',
+      pcm,
+      sampleRate,
+    });
+    expect(kernel.getActiveVoiceCount()).toBe(0);
+    kernel.handleEvent({
+      type: 'samplePlay',
+      frame: 1000,
+      id: 'probe',
+      velocity: 127,
+    });
+    renderRange(kernel, 0, 1020);
+    expect(kernel.getVoices()).toHaveLength(0);
+    expect(kernel.getActiveVoiceCount()).toBe(1);
+
+    renderRange(kernel, 1020, 100);
+    expect(kernel.getVoices()).toHaveLength(0);
+    expect(kernel.getActiveVoiceCount()).toBe(0);
+  });
+
   it('sends samples through the effects chain without exceeding 1.0', () => {
     const pcm = new Float32Array(64).fill(0.25);
     const fx = silentEffects();

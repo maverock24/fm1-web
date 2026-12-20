@@ -157,7 +157,7 @@ class Fm1Processor extends AudioWorkletProcessor {
     this.frame += blockLength;
     // Report the engine's own active-voice count back to the main thread at
     // most once per render block, and only when it changed.
-    const voiceCount = this.kernel.getVoices().length;
+    const voiceCount = this.kernel.getActiveVoiceCount();
     if (voiceCount !== this.lastVoiceCount) {
       this.lastVoiceCount = voiceCount;
       this.port.postMessage({ type: 'voices', count: voiceCount });

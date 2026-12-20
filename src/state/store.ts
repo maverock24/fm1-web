@@ -82,7 +82,7 @@ export type MidiChannel = 'all' | ChannelNumber;
 
 /** Six operators, in ALGORITHM_TABLE column order. */
 export const OPERATOR_COUNT = 6;
-/** Number of clean-room preset slots (4 banks of 32). */
+/** Number of clean-room preset slots (8 banks of 32, 256 total). */
 export const PRESET_SLOT_COUNT = PRESETS.length;
 
 /** Pad range 0..15 (MIDI notes 53..68) and mic-override gain range. */

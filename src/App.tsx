@@ -111,6 +111,9 @@ export default function App() {
     const base = createInitialState();
     if (storage === null) return createStore(base);
     const loaded = loadState(storage);
+    if (loaded.warnings.length > 0) {
+      console.warn(`Load warnings: ${loaded.warnings.join('; ')}`);
+    }
     const merged = { ...base, ...loaded.state };
     const bank: 0 | 1 = merged.settings.seq.bank === 0 ? 0 : 1;
     return createStore({

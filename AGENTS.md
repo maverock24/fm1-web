@@ -63,9 +63,12 @@ msfa/Dexed table, transcribed as data and cited.
   (16 WAVs per kit, mono 44.1 kHz 16-bit PCM, duration 0.03-1.2 s, peak >= 0.1,
   total <= 4 MiB).
 - Provenance: every file under `public/samples/` is listed in `SAMPLES.md` (URL,
-  licence) and any MIT content in `THIRD-PARTY-NOTICES.md`. Nothing from
-  Freesound, Dirt-Samples 808/909 or "personal use" packs. CC0 sources need no
-  attribution but are recorded so the claim stays auditable.
+  licence) and any MIT content in `THIRD-PARTY-NOTICES.md`. Shipped sample data
+  is CC0 (FreePats kits), MIT package code, plus 13 CC-BY 3.0
+  Freesound-derived `@teropa/drumkit` samples in the `acoustic` kit with
+  attribution recorded in `THIRD-PARTY-NOTICES.md`. Other Freesound sources,
+  Dirt-Samples 808/909 and "personal use" packs remain excluded. CC0 sources
+  need no attribution but are recorded so the claim stays auditable.
 - Three sampled kits ship: `beat`, `acoustic`, `world`. The kit surface has six
   drum kits total (three FM kits plus the three sampled kits), a KIT LCD page
   with bank select and a 4x4 pad grid, and recorded takes assigned to pads with

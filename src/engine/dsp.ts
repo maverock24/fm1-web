@@ -134,6 +134,14 @@ export class Kernel {
   }
 
   /**
+   * Total sounding voices reported to the UI: active FM voices plus active
+   * one-shot sample voices.
+   */
+  getActiveVoiceCount(): number {
+    return this.allocator.getVoices().length + this.samples.activeCount;
+  }
+
+  /**
    * Render `frames` samples starting at absolute frame `currentFrame`.
    * Queued events are applied at their exact frame; events already in the
    * past are applied at `currentFrame`. Arp and seq clocks advance on the
