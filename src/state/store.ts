@@ -1,0 +1,538 @@
+// State store for fm1-web: the edit buffer, the selected preset slot and
+// operator, the current LCD page, the user preset bank and the global
+// settings. Pure TypeScript: no React, no DOM, no Math.random, no
+// localStorage (storage lives in persistence.ts).
+
+import type {
+  ArpMode,
+  ArpPatch,
+  LfoPatch,
+  OperatorPatch,
+  Patch,
+  PitchEnv,
+  SeqPatch,
+  SeqStep,
+} from '../engine/types.ts';
+import { ARP_MODES } from '../engine/arp.ts';
+import { SEQ_BANKS, SEQ_STEPS } from '../engine/seq.ts';
+import { clampPatch, defaultPatch } from '../engine/patch.ts';
+import { PRESETS } from '../engine/presets/index.ts';
+
+/** The nine LCD pages. */
+export type PageId =
+  | 'HOME'
+  | 'ALGORITHM'
+  | 'ENV'
+  | 'LFO'
+  | 'FX'
+  | 'GLO'
+  | 'ARP'
+  | 'SEQ'
+  | 'PRESETS';
+
+/** Page ids in navigation order. */
+export const PAGES: readonly PageId[] = [
+  'HOME',
+  'ALGORITHM',
+  'ENV',
+  'LFO',
+  'FX',
+  'GLO',
+  'ARP',
+  'SEQ',
+  'PRESETS',
+];
+
+/** MIDI channels 1..16 as a literal union. */
+export type ChannelNumber =
+  | 1
+  | 2
+  | 3
+  | 4
+  | 5
+  | 6
+  | 7
+  | 8
+  | 9
+  | 10
+  | 11
+  | 12
+  | 13
+  | 14
+  | 15
+  | 16;
+
+/** Global MIDI receive channel: 'all' or one channel 1..16. */
+export type MidiChannel = 'all' | ChannelNumber;
+
+/** Six operators, in ALGORITHM_TABLE column order. */
+export const OPERATOR_COUNT = 6;
+/** Number of clean-room preset slots (4 banks of 32). */
+export const PRESET_SLOT_COUNT = PRESETS.length;
+
+export const CHANNEL_MIN = 1;
+export const CHANNEL_MAX = 16;
+export const DEFAULT_MIDI_CHANNEL: MidiChannel = 'all';
+export const DEFAULT_EFFECT_CHANNEL = 1;
+export const PITCH_BEND_RANGE_MIN = 1;
+export const PITCH_BEND_RANGE_MAX = 24;
+export const DEFAULT_PITCH_BEND_RANGE = 2;
+export const MASTER_LEVEL_MIN = 0.1;
+export const MASTER_LEVEL_MAX = 1;
+/** 0.4 leaves headroom: presets can peak around 2.5 before the master trim. */
+export const DEFAULT_MASTER_LEVEL = 0.4;
+
+export const ARP_OCTAVE_MIN = 1;
+export const ARP_OCTAVE_MAX = 4;
+export const ARP_GATE_MIN = 0;
+export const ARP_GATE_MAX = 100;
+export const ARP_TEMPO_MIN = 20;
+export const ARP_TEMPO_MAX = 600;
+export const SEQ_BANK_MIN = 0;
+export const SEQ_BANK_MAX = SEQ_BANKS - 1;
+export const SEQ_NOTE_MIN = 0;
+export const SEQ_NOTE_MAX = 127;
+export const SEQ_VELOCITY_MIN = 1;
+export const SEQ_VELOCITY_MAX = 127;
+export const SEQ_REST_VELOCITY = 100;
+
+/** Global settings: MIDI routing, bend range, master trim, arp and sequencer. */
+export interface Settings {
+  midiChannel: MidiChannel;
+  effectChannel: number;
+  pitchBendRange: number;
+  masterLevel: number;
+  arp: ArpPatch;
+  seq: SeqPatch;
+}
+
+/** One saved user preset: the slot it overwrites and a copy of the patch. */
+export interface UserPreset {
+  slot: number;
+  name: string;
+  patch: Patch;
+}
+
+export interface StoreState {
+  edit: Patch;
+  selectedSlot: number;
+  /** Selected operator, 0..5 in ALGORITHM_TABLE column order. */
+  selectedOperator: number;
+  page: PageId;
+  dirty: boolean;
+  userPresets: UserPreset[];
+  settings: Settings;
+}
+
+/** Partial patch merged over the edit buffer, or an updater function. */
+export type EditPatchInput = Partial<Patch> | ((patch: Patch) => Patch);
+
+export type StoreAction =
+  | { type: 'selectPreset'; slot: number }
+  | { type: 'setPage'; page: PageId }
+  | { type: 'editPatch'; value: EditPatchInput }
+  | { type: 'selectOperator'; index: number }
+  | { type: 'nextOperator' }
+  | { type: 'prevOperator' }
+  | { type: 'setAlgorithm'; value: number }
+  | { type: 'setFeedback'; value: number }
+  | { type: 'saveUserPreset'; slot?: number }
+  | { type: 'loadUserPreset'; slot: number }
+  | { type: 'setSettings'; value: Partial<Settings> }
+  | { type: 'setArp'; value: Partial<ArpPatch> }
+  | {
+      type: 'setSeqStep';
+      index: number;
+      note: number | null;
+      velocity: number;
+    }
+  | { type: 'setSeqBank'; bank: number }
+  | { type: 'setSelectedSlot'; slot: number };
+
+function clampInt(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function clampIntSetting(
+  value: unknown,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** Deep copy of a patch, so saved presets never alias the edit buffer. */
+export function clonePatch(patch: Patch): Patch {
+  const pitchEnv: PitchEnv = { ...patch.pitchEnv };
+  const lfo: LfoPatch = { ...patch.lfo };
+  const ops = patch.operators.map((op) => ({ ...op }));
+  return {
+    name: patch.name,
+    algorithm: patch.algorithm,
+    feedback: patch.feedback,
+    transpose: patch.transpose,
+    opEnableMask: patch.opEnableMask,
+    pitchEnv,
+    lfo,
+    operators: [
+      ops[0] as OperatorPatch,
+      ops[1] as OperatorPatch,
+      ops[2] as OperatorPatch,
+      ops[3] as OperatorPatch,
+      ops[4] as OperatorPatch,
+      ops[5] as OperatorPatch,
+    ],
+  };
+}
+
+export function defaultArp(): ArpPatch {
+  return { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false };
+}
+
+export function defaultSeq(): SeqPatch {
+  const steps: SeqStep[] = [];
+  for (let i = 0; i < SEQ_STEPS; i += 1) {
+    steps.push({ note: null, velocity: SEQ_REST_VELOCITY });
+  }
+  return { bank: 0, steps };
+}
+
+export function defaultSettings(): Settings {
+  return {
+    midiChannel: DEFAULT_MIDI_CHANNEL,
+    effectChannel: DEFAULT_EFFECT_CHANNEL,
+    pitchBendRange: DEFAULT_PITCH_BEND_RANGE,
+    masterLevel: DEFAULT_MASTER_LEVEL,
+    arp: defaultArp(),
+    seq: defaultSeq(),
+  };
+}
+
+function clampMidiChannel(value: unknown): MidiChannel {
+  if (value === 'all') return 'all';
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.min(
+      CHANNEL_MAX,
+      Math.max(CHANNEL_MIN, Math.round(value)),
+    ) as ChannelNumber;
+  }
+  return DEFAULT_MIDI_CHANNEL;
+}
+
+function clampEffectChannel(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.min(CHANNEL_MAX, Math.max(CHANNEL_MIN, Math.round(value)));
+  }
+  return DEFAULT_EFFECT_CHANNEL;
+}
+
+function clampPitchBendRange(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.min(
+      PITCH_BEND_RANGE_MAX,
+      Math.max(PITCH_BEND_RANGE_MIN, Math.round(value)),
+    );
+  }
+  return DEFAULT_PITCH_BEND_RANGE;
+}
+
+function clampMasterLevel(value: unknown): number {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return Math.min(MASTER_LEVEL_MAX, Math.max(MASTER_LEVEL_MIN, value));
+  }
+  return DEFAULT_MASTER_LEVEL;
+}
+
+/** Clamp an arpeggiator patch to its ranges; missing or bad fields default. */
+export function clampArp(raw: unknown): ArpPatch {
+  const defaults = defaultArp();
+  if (!isRecord(raw)) return defaults;
+  const mode =
+    typeof raw.mode === 'string' &&
+    (ARP_MODES as readonly string[]).includes(raw.mode)
+      ? (raw.mode as ArpMode)
+      : defaults.mode;
+  return {
+    mode,
+    octave: clampIntSetting(
+      raw.octave,
+      ARP_OCTAVE_MIN,
+      ARP_OCTAVE_MAX,
+      defaults.octave,
+    ),
+    gate: clampIntSetting(raw.gate, ARP_GATE_MIN, ARP_GATE_MAX, defaults.gate),
+    tempo: clampIntSetting(
+      raw.tempo,
+      ARP_TEMPO_MIN,
+      ARP_TEMPO_MAX,
+      defaults.tempo,
+    ),
+    swing: typeof raw.swing === 'boolean' ? raw.swing : defaults.swing,
+  };
+}
+
+/** Clamp a sequencer patch to its ranges; always returns 16 steps. */
+export function clampSeq(raw: unknown): SeqPatch {
+  const defaults = defaultSeq();
+  if (!isRecord(raw)) return defaults;
+  const bank = clampIntSetting(
+    raw.bank,
+    SEQ_BANK_MIN,
+    SEQ_BANK_MAX,
+    defaults.bank,
+  );
+  const rawSteps = Array.isArray(raw.steps) ? raw.steps : [];
+  const steps: SeqStep[] = [];
+  for (let i = 0; i < SEQ_STEPS; i += 1) {
+    const fallback = defaults.steps[i];
+    const rawStep: unknown = rawSteps[i];
+    if (isRecord(rawStep)) {
+      const note =
+        typeof rawStep.note === 'number' && Number.isFinite(rawStep.note)
+          ? clampInt(rawStep.note, SEQ_NOTE_MIN, SEQ_NOTE_MAX)
+          : null;
+      const velocity = clampIntSetting(
+        rawStep.velocity,
+        SEQ_VELOCITY_MIN,
+        SEQ_VELOCITY_MAX,
+        fallback.velocity,
+      );
+      steps.push({ note, velocity });
+    } else {
+      steps.push({ note: null, velocity: fallback.velocity });
+    }
+  }
+  return { bank, steps };
+}
+
+/** Clamp every settings field to its range; bad fields fall back to defaults. */
+export function clampSettings(raw: unknown): Settings {
+  const defaults = defaultSettings();
+  if (!isRecord(raw)) return defaults;
+  return {
+    midiChannel: clampMidiChannel(raw.midiChannel),
+    effectChannel: clampEffectChannel(raw.effectChannel),
+    pitchBendRange: clampPitchBendRange(raw.pitchBendRange),
+    masterLevel: clampMasterLevel(raw.masterLevel),
+    arp: clampArp(raw.arp),
+    seq: clampSeq(raw.seq),
+  };
+}
+
+/** Clamp a preset slot to 0..PRESET_SLOT_COUNT-1; non-finite becomes 0. */
+export function clampPresetSlot(slot: number): number {
+  if (!Number.isFinite(slot)) return 0;
+  return clampInt(slot, 0, PRESET_SLOT_COUNT - 1);
+}
+
+/** Copy a preset into a plain Patch (drops the preset category field). */
+function presetPatch(preset: Patch): Patch {
+  return clonePatch(preset);
+}
+
+export function createInitialState(): StoreState {
+  return {
+    edit: defaultPatch(),
+    selectedSlot: 0,
+    selectedOperator: 0,
+    page: 'HOME',
+    dirty: false,
+    userPresets: [],
+    settings: defaultSettings(),
+  };
+}
+
+/** Pure reducer: returns a new state object, never mutates the input. */
+export function reduce(state: StoreState, action: StoreAction): StoreState {
+  switch (action.type) {
+    case 'selectPreset': {
+      if (
+        !Number.isInteger(action.slot) ||
+        action.slot < 0 ||
+        action.slot >= PRESETS.length
+      ) {
+        return state;
+      }
+      const preset = PRESETS[action.slot];
+      return {
+        ...state,
+        edit: presetPatch(preset),
+        selectedSlot: action.slot,
+        dirty: false,
+      };
+    }
+
+    case 'setPage': {
+      if (!PAGES.includes(action.page)) return state;
+      return { ...state, page: action.page };
+    }
+
+    case 'editPatch': {
+      const merged =
+        typeof action.value === 'function'
+          ? action.value(clonePatch(state.edit))
+          : { ...state.edit, ...action.value };
+      return { ...state, edit: clampPatch(merged), dirty: true };
+    }
+
+    case 'selectOperator': {
+      return {
+        ...state,
+        selectedOperator: clampInt(action.index, 0, OPERATOR_COUNT - 1),
+      };
+    }
+
+    case 'nextOperator': {
+      return {
+        ...state,
+        selectedOperator: (state.selectedOperator + 1) % OPERATOR_COUNT,
+      };
+    }
+
+    case 'prevOperator': {
+      return {
+        ...state,
+        selectedOperator:
+          (state.selectedOperator + OPERATOR_COUNT - 1) % OPERATOR_COUNT,
+      };
+    }
+
+    case 'setAlgorithm': {
+      return reduce(state, {
+        type: 'editPatch',
+        value: { algorithm: clampInt(action.value, 0, 31) },
+      });
+    }
+
+    case 'setFeedback': {
+      return reduce(state, {
+        type: 'editPatch',
+        value: { feedback: clampInt(action.value, 0, 7) },
+      });
+    }
+
+    case 'saveUserPreset': {
+      const slot = clampPresetSlot(
+        action.slot === undefined ? state.selectedSlot : action.slot,
+      );
+      const patch = clonePatch(state.edit);
+      const entry: UserPreset = { slot, name: patch.name, patch };
+      const userPresets = [
+        ...state.userPresets.filter((saved) => saved.slot !== slot),
+        entry,
+      ];
+      return { ...state, userPresets, selectedSlot: slot, dirty: false };
+    }
+
+    case 'loadUserPreset': {
+      const saved = state.userPresets.find((p) => p.slot === action.slot);
+      if (saved === undefined) return state;
+      return {
+        ...state,
+        edit: clonePatch(saved.patch),
+        selectedSlot: saved.slot,
+        dirty: false,
+      };
+    }
+
+    case 'setSettings': {
+      return {
+        ...state,
+        settings: clampSettings({ ...state.settings, ...action.value }),
+      };
+    }
+
+    case 'setArp': {
+      return {
+        ...state,
+        settings: {
+          ...state.settings,
+          arp: clampArp({ ...state.settings.arp, ...action.value }),
+        },
+      };
+    }
+
+    case 'setSeqStep': {
+      if (!Number.isInteger(action.index) || action.index < 0 || action.index >= SEQ_STEPS) {
+        return state;
+      }
+      const note =
+        action.note === null || !Number.isFinite(action.note)
+          ? null
+          : clampInt(action.note, SEQ_NOTE_MIN, SEQ_NOTE_MAX);
+      const velocity = clampInt(
+        action.velocity,
+        SEQ_VELOCITY_MIN,
+        SEQ_VELOCITY_MAX,
+      );
+      const steps = state.settings.seq.steps.map((step, i) =>
+        i === action.index ? { note, velocity } : step,
+      );
+      return {
+        ...state,
+        settings: {
+          ...state.settings,
+          seq: { ...state.settings.seq, steps },
+        },
+      };
+    }
+
+    case 'setSeqBank': {
+      return {
+        ...state,
+        settings: {
+          ...state.settings,
+          seq: {
+            ...state.settings.seq,
+            bank: clampInt(action.bank, SEQ_BANK_MIN, SEQ_BANK_MAX),
+          },
+        },
+      };
+    }
+
+    case 'setSelectedSlot': {
+      return { ...state, selectedSlot: clampPresetSlot(action.slot) };
+    }
+
+    default:
+      return state;
+  }
+}
+
+export type Listener = (state: StoreState) => void;
+
+export interface Store {
+  getState(): StoreState;
+  dispatch(action: StoreAction): void;
+  subscribe(listener: Listener): () => void;
+}
+
+/** Create a store over `reduce`; subscribers fire on every state change. */
+export function createStore(initial: StoreState = createInitialState()): Store {
+  let state = initial;
+  const listeners = new Set<Listener>();
+  return {
+    getState(): StoreState {
+      return state;
+    },
+    dispatch(action: StoreAction): void {
+      const next = reduce(state, action);
+      if (next === state) return;
+      state = next;
+      for (const listener of [...listeners]) listener(state);
+    },
+    subscribe(listener: Listener): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
