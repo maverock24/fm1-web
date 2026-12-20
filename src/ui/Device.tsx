@@ -19,6 +19,8 @@ export interface DeviceProps {
   octave: number;
   onOctaveShift: (delta: number) => void;
   onTogglePlay?: () => void;
+  /** Recording ids whose PCM is not loaded; their pads show the kit fallback. */
+  missingRecordings?: ReadonlySet<string>;
 }
 
 export function Device({
@@ -32,9 +34,12 @@ export function Device({
   octave,
   onOctaveShift,
   onTogglePlay,
+  missingRecordings,
 }: DeviceProps) {
   const recordingNames = Object.fromEntries(
-    state.recordings.map((recording) => [recording.id, recording.name]),
+    state.recordings
+      .filter((recording) => missingRecordings?.has(recording.id) !== true)
+      .map((recording) => [recording.id, recording.name]),
   );
   return (
     <div className="fm1-device">
@@ -43,6 +48,7 @@ export function Device({
         state={state}
         voiceCount={voiceCount}
         lastNote={lastNote}
+        missingRecordings={missingRecordings}
       />
       <Controls
         state={state}

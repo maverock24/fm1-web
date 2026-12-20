@@ -25,17 +25,18 @@ pages in the linked freesound pack (checked 2026-12-20) link to CC-BY 3.0. The p
 individual files to individual sound pages, so all 13 MP3s carry this attribution:
 
 - DWSD's Deep House Drum kit - author DWSD - source: freesound.org
-  https://freesound.org/people/DWSD/packs/11575/ via `@teropa/drumkit` 1.1.0 - licence: CC-BY 3.0
-  (README: "Creative Commons Attribution", version not stated upstream; the linked sound pages
-  show CC-BY 3.0), https://creativecommons.org/licenses/by/3.0/
+  https://freesound.org/people/DWSD/packs/11575/ via `@teropa/drumkit` 1.1.0 - licence: Creative
+  Commons Attribution 3.0 Unported (CC-BY 3.0) (README: "Creative Commons Attribution", version
+  not stated upstream; the linked sound pages show CC-BY 3.0),
+  https://creativecommons.org/licenses/by/3.0/
 - Stomachache's Analog Cymbal - author stomachache - source:
   https://freesound.org/people/stomachache/sounds/140153/ via `@teropa/drumkit` 1.1.0 - licence:
   CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
 - Karman Lyne's 808 toms - author Karman_Lyne - source:
   https://freesound.org/people/Karman_Lyne/sounds/520168/ via `@teropa/drumkit` 1.1.0 - licence:
   CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
-- Changes in this repository: converted to mono 44.1 kHz 16-bit WAV, trimmed and faded
-  (`scripts/build-samples.mjs`).
+- Changes made in this repository: converted to mono 44.1 kHz 16-bit WAV, leading silence
+  trimmed and a 10 ms fade out applied (`scripts/build-samples.mjs`).
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

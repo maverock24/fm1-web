@@ -8,7 +8,11 @@ import type { StoreState } from '../../state/store.ts';
 
 export interface KitPageProps {
   state: StoreState;
+  /** Recording ids whose PCM is not loaded, so the pad falls back to the kit. */
+  missingRecordings?: ReadonlySet<string>;
 }
+
+const EMPTY_MISSING: ReadonlySet<string> = new Set();
 
 const PAD_GRID_STYLE = {
   display: 'grid',
@@ -22,7 +26,10 @@ const PAD_GRID_STYLE = {
   listStyle: 'none',
 } as const;
 
-export function KitPage({ state }: KitPageProps) {
+export function KitPage({
+  state,
+  missingRecordings = EMPTY_MISSING,
+}: KitPageProps) {
   const kit =
     DRUM_KITS.find((candidate) => candidate.id === state.kit.activeKitId) ??
     DRUM_KITS[0];
@@ -93,7 +100,12 @@ export function KitPage({ state }: KitPageProps) {
             override === undefined
               ? undefined
               : recordingsById.get(override.recordingId);
-          const hasMic = override !== undefined && recording !== undefined;
+          const missingPcm =
+            override !== undefined &&
+            recording !== undefined &&
+            missingRecordings.has(override.recordingId);
+          const hasMic =
+            override !== undefined && recording !== undefined && !missingPcm;
           const selected = pad.index === selectedPad;
           const source = hasMic ? 'mic' : pad.kind;
           return (
@@ -107,7 +119,11 @@ export function KitPage({ state }: KitPageProps) {
             >
               <span className="fm1-label">{pad.index + 1}</span>
               <span className="fm1-value">{pad.label}</span>
-              {hasMic ? (
+              {missingPcm ? (
+                <span className="fm1-badge" data-marker="missing-pcm">
+                  NO PCM
+                </span>
+              ) : hasMic ? (
                 <span className="fm1-badge" data-marker="mic">
                   MIC
                 </span>

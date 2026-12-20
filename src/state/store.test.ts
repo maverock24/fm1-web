@@ -734,7 +734,7 @@ describe('store: kit and recording state', () => {
     expect(patch?.pads).toEqual(kit?.pads);
   });
 
-  it('kitPatchForState overlays rec overrides and empties pads without PCM', () => {
+  it('kitPatchForState overlays rec overrides and falls back to the kit pad without PCM', () => {
     const store = createStore();
     store.dispatch({ type: 'setKitOn', on: true });
     store.dispatch({ type: 'selectKit', kitId: 'beat' });
@@ -757,10 +757,27 @@ describe('store: kit and recording state', () => {
       gain: 0.4,
     });
 
+    const beatKit = DRUM_KITS.find((kit) => kit.id === 'beat');
     const missing = kitPatchForState(store.getState(), () => false);
-    expect(missing?.pads[5].kind).toBe('empty');
+    expect(missing?.pads[5]).toEqual(beatKit?.pads[5]);
+    expect(missing?.pads[5].kind).toBe('sample');
+
+    // An FM kit pad with missing override PCM also falls back to its FM patch.
+    store.dispatch({ type: 'selectKit', kitId: 'fm-electro' });
+    store.dispatch({
+      type: 'assignRecording',
+      recordingId: 'r1',
+      kitId: 'fm-electro',
+      padIndex: 2,
+      gain: 0.5,
+    });
+    const fmKit = DRUM_KITS.find((kit) => kit.id === 'fm-electro');
+    const fmMissing = kitPatchForState(store.getState(), () => false);
+    expect(fmMissing?.pads[2]).toEqual(fmKit?.pads[2]);
+    expect(fmMissing?.pads[2].kind).toBe('fm');
 
     store.dispatch({ type: 'removeRecording', id: 'r1' });
+    store.dispatch({ type: 'selectKit', kitId: 'beat' });
     const restored = kitPatchForState(store.getState());
     expect(restored?.pads[5]).toEqual(
       DRUM_KITS.find((kit) => kit.id === 'beat')?.pads[5],

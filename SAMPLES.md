@@ -16,7 +16,7 @@ kits are built by `scripts/build-samples.mjs` from local copies of these sources
 | Kit | Source | Repo / tag | Licence | Licence URL |
 | --- | --- | --- | --- | --- |
 | `beat` | FreePats Synthesizer Percussion | https://github.com/freepats/synthesizer-percussion (`--depth 1`) | CC0 1.0 Universal | https://creativecommons.org/publicdomain/zero/1.0/ |
-| `acoustic` | `@teropa/drumkit` v1.1.0 (13 one-shots; code MIT, samples CC-BY 3.0 per the linked freesound pages; attribution in `THIRD-PARTY-NOTICES.md`) + 3 claps from FreePats World and Rare Percussion | npm `@teropa/drumkit@1.1.0`; https://github.com/freepats/world-percussion (`--depth 1 --branch 2020-09-05`) | MIT; CC-BY 3.0; CC0 1.0 Universal | https://opensource.org/license/mit ; https://creativecommons.org/licenses/by/3.0/ ; https://creativecommons.org/publicdomain/zero/1.0/ |
+| `acoustic` | `@teropa/drumkit` v1.1.0 (13 one-shots; code MIT, samples CC-BY 3.0 per the linked freesound pages; attribution in `THIRD-PARTY-NOTICES.md`) + 3 claps from FreePats World and Rare Percussion | npm `@teropa/drumkit@1.1.0`; https://github.com/freepats/world-percussion (`--depth 1 --branch 2020-09-05`) | MIT (package code) + CC-BY 3.0 (13 samples, DWSD's Deep House Drum kit via freesound.org, see THIRD-PARTY-NOTICES.md) + CC0 1.0 Universal (3 FreePats claps) | https://opensource.org/license/mit ; https://creativecommons.org/licenses/by/3.0/ ; https://creativecommons.org/publicdomain/zero/1.0/ |
 | `world` | FreePats World and Rare Percussion | https://github.com/freepats/world-percussion (`--depth 1 --branch 2020-09-05`) | CC0 1.0 Universal | https://creativecommons.org/publicdomain/zero/1.0/ |
 
 ## Commands used to fetch and build (`SAMPLE_SRC` defaults to `/tmp/fm1web-sample-src`)
@@ -122,6 +122,10 @@ bytes (16 files); all kits 1983430 bytes, under the 4 MiB (4194304 byte) limit.
   line is quoted in `THIRD-PARTY-NOTICES.md` and the version is pinned to 1.1.0. The README states the
   samples are from freesound.org (DWSD's Deep House Drum kit under Creative Commons Attribution, plus
   two CC0 sources); the full attribution is recorded in `THIRD-PARTY-NOTICES.md`.
-- Sources excluded on licence grounds: Freesound (login required, per-sound licences), TidalCycles
-  Dirt-Samples 808/909 (no licence file), magazine "free for personal use" packs (no redistribution
-  grant).
+- Owner waiver recorded in `.scratch/fm1-web-v2/tree.md` D2: the `acoustic` kit pads 0-12 are the
+  13 `@teropa/drumkit` samples from Freesound (DWSD's Deep House Drum kit, CC-BY 3.0; two CC0
+  sources) with full attribution in `THIRD-PARTY-NOTICES.md`. No other Freesound sources are used;
+  new sources remain limited to CC0, CC-BY 4.0 or MIT.
+- Sources excluded on licence grounds: Freesound (login required, per-sound licences) except the
+  waived `acoustic` pads 0-12 above, TidalCycles Dirt-Samples 808/909 (no licence file), magazine
+  "free for personal use" packs (no redistribution grant).

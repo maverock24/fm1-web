@@ -610,4 +610,40 @@ describe('Lcd KIT page', () => {
       html.match(/data-pad="1" data-pad-index="1"[^>]*data-source="fm"/),
     ).not.toBeNull();
   });
+
+  it('shows the kit fallback and NO PCM when an override PCM is missing', () => {
+    const base = createInitialState();
+    const state = stubState('KIT', {}, {
+      kit: {
+        ...base.kit,
+        on: true,
+        activeKitId: 'fm-electro',
+        padIndex: 2,
+        overrides: [
+          { kitId: 'fm-electro', padIndex: 2, recordingId: 'rec-1', gain: 1 },
+        ],
+      },
+      recordings: [
+        {
+          id: 'rec-1',
+          name: 'My take',
+          sampleRate: 48000,
+          durationMs: 500,
+          frames: 24000,
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <Lcd
+        page="KIT"
+        state={state}
+        missingRecordings={new Set(['rec-1'])}
+      />,
+    );
+    expect(html).toContain(
+      'data-pad="2" data-pad-index="2" data-pad-selected="true" data-source="fm"',
+    );
+    expect(html).toContain('data-marker="missing-pcm">NO PCM<');
+    expect(html).not.toContain('data-marker="mic"');
+  });
 });

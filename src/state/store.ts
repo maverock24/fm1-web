@@ -1074,8 +1074,9 @@ function kitForId(id: string) {
 /**
  * Build the kernel KitPatch for the current state, or null when kit mode is
  * off. Pads come from DRUM_KITS; a pad with a valid mic override becomes a
- * sample pad with id `rec-<recordingId>`. `hasSample` lets the caller send
- * empty pads for PCM that is not loaded yet, so those pads fall back to FM.
+ * sample pad with id `rec-<recordingId>`. `hasSample` lets the caller keep
+ * the underlying kit pad when the override's PCM is not loaded yet, so the
+ * pad still plays the kit's own sound instead of going silent.
  */
 export function kitPatchForState(
   state: StoreState,
@@ -1091,16 +1092,17 @@ export function kitPatchForState(
     );
     if (override !== undefined && recordingIds.has(override.recordingId)) {
       const sampleId = `rec-${override.recordingId}`;
-      if (hasSample !== undefined && !hasSample(sampleId)) {
-        return { index: pad.index, label: pad.label, kind: 'empty' };
+      if (hasSample === undefined || hasSample(sampleId)) {
+        return {
+          index: pad.index,
+          label: pad.label,
+          kind: 'sample',
+          sampleId,
+          gain: override.gain,
+        };
       }
-      return {
-        index: pad.index,
-        label: pad.label,
-        kind: 'sample',
-        sampleId,
-        gain: override.gain,
-      };
+      // PCM for the override is not loaded: fall through to the underlying
+      // kit pad so the pad still plays instead of being silent.
     }
     if (pad.kind === 'fm') {
       return { index: pad.index, label: pad.label, kind: 'fm', patch: pad.patch };

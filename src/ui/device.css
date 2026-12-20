@@ -44,7 +44,10 @@
  *     .fm1-preset-list     scrollable 32-row preset list
  *     .fm1-preset-row      one preset name row
  *   Device controls (S17):
- *     .fm1-key-row         relative row of keys (96px tall, 140px on tablet)
+ *     .fm1-key-scroll      horizontal key strip; scrolls inside the viewport
+ *                          when the row is wider than the screen (phone)
+ *     .fm1-key-row         relative row of 16 44px-min white keys (96px tall,
+ *                          140px on tablet), min-width 704px
  *     .fm1-key             one white key (absolute black keys overlay)
  *     .fm1-key--black      one black key (positioned over white keys)
  *     .fm1-pad-grid        4x4 kit pad grid replacing the key row in kit mode
@@ -76,7 +79,10 @@
  *   min-width 700px   tablet: 1100px device cap, 140px keys, 13px buttons
  *   min-width 1000px and orientation landscape: two-column device grid
  *
- * Touch targets are at least 44x44 on every viewport. No :hover rules.
+ * Touch targets are at least 44x44 on every viewport: buttons, kit pads,
+ * encoder dials and mic buttons; white keys are at least 44px wide on every
+ * viewport (the phone key strip scrolls horizontally inside the page). No
+ * :hover rules.
  *
  * Contrast: LCD foreground #e8f5e9 on #0d1a12, muted #a8d5b5 on #0d1a12,
  * badge #ffe28a on #0d1a12 all clear 4.5:1. Black key border #5a7a6a on the
@@ -259,6 +265,17 @@ body {
   overflow-y: auto;
 }
 
+.fm1-key-scroll {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  touch-action: pan-x;
+  -webkit-overflow-scrolling: touch;
+}
+
 .fm1-key-row {
   position: relative;
   display: flex;
@@ -266,6 +283,7 @@ body {
   justify-content: center;
   gap: 0;
   width: 100%;
+  min-width: 704px;
   max-width: 720px;
   height: 96px;
   touch-action: none;
@@ -275,7 +293,7 @@ body {
 .fm1-key {
   position: relative;
   flex: 1 1 0;
-  min-width: 0;
+  min-width: 44px;
   height: 100%;
   padding: 0;
   background: #e8ece9;
@@ -532,7 +550,8 @@ body {
   text-align: center;
 }
 
-/* Phone: tighter frame padding; touch targets stay at 44px. */
+/* Phone: tighter frame padding; touch targets stay at 44px and the 27-key
+   row scrolls horizontally inside the viewport with 44px-wide white keys. */
 @media (max-width: 699px) {
   .fm1-device {
     gap: 12px;
@@ -541,6 +560,11 @@ body {
 
   .fm1-status-line {
     gap: 8px;
+  }
+
+  .fm1-key-row,
+  .fm1-key {
+    touch-action: pan-x;
   }
 }
 
@@ -591,7 +615,7 @@ body {
     justify-self: stretch;
   }
 
-  .fm1-key-row {
+  .fm1-key-scroll {
     grid-column: 2;
     grid-row: 2;
   }

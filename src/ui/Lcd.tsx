@@ -20,6 +20,8 @@ export interface LcdProps {
   voiceCount?: number;
   /** Last MIDI note name shown on HOME; defaults to '--'. */
   lastNote?: string;
+  /** Recording ids whose PCM is not loaded, shown as fallback on KIT. */
+  missingRecordings?: ReadonlySet<string>;
 }
 
 function renderPage(
@@ -27,6 +29,7 @@ function renderPage(
   state: StoreState,
   voiceCount: number,
   lastNote: string,
+  missingRecordings?: ReadonlySet<string>,
 ) {
   switch (page) {
     case 'HOME':
@@ -46,7 +49,9 @@ function renderPage(
     case 'ARP':
       return <ArpPage state={state} />;
     case 'KIT':
-      return <KitPage state={state} />;
+      return (
+        <KitPage state={state} missingRecordings={missingRecordings} />
+      );
     case 'SEQ':
       return <SeqPage state={state} />;
     case 'PRESETS':
@@ -59,11 +64,12 @@ export function Lcd({
   state,
   voiceCount = 0,
   lastNote = '--',
+  missingRecordings,
 }: LcdProps) {
   return (
     <div className="fm1-lcd" data-page={page}>
       <div className="fm1-lcd-scroll">
-        {renderPage(page, state, voiceCount, lastNote)}
+        {renderPage(page, state, voiceCount, lastNote, missingRecordings)}
       </div>
     </div>
   );

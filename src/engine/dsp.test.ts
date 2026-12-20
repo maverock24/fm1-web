@@ -6,6 +6,7 @@ import { delayTimeSamples } from './effects.ts';
 import { Kernel } from './dsp.ts';
 import { defaultPatch } from './patch.ts';
 import { renderVoice } from './voice.ts';
+import { createStore, kitPatchForState } from '../state/store.ts';
 import type {
   ArpPatch,
   EffectsPatch,
@@ -812,6 +813,49 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
     expect(left[1000]).toBe(0.25);
     expect(left[1063]).toBe(0.25);
     expect(allZero(left.subarray(1064))).toBe(true);
+  });
+
+  it('plays the underlying kit pad when an override PCM is missing', () => {
+    const store = createStore();
+    store.dispatch({ type: 'setKitOn', on: true });
+    store.dispatch({ type: 'selectKit', kitId: 'beat' });
+    store.dispatch({
+      type: 'addRecording',
+      recording: {
+        id: 'r1',
+        name: 'TAKE 1',
+        sampleRate,
+        durationMs: 100,
+        frames: 64,
+      },
+    });
+    store.dispatch({
+      type: 'assignRecording',
+      recordingId: 'r1',
+      kitId: 'beat',
+      padIndex: 0,
+      gain: 0.5,
+    });
+    const patch = kitPatchForState(store.getState(), () => false);
+    if (patch === null) throw new Error('kit patch missing while kit is on');
+    const pad = samplePadOf('beat', 53);
+    const pcm = new Float32Array(64).fill(0.25);
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({
+      type: 'sampleLoad',
+      frame: 0,
+      id: pad.sampleId,
+      pcm,
+      sampleRate,
+    });
+    kernel.handleEvent({ type: 'setKit', frame: 0, kit: patch });
+    kernel.handleEvent({ type: 'noteOn', frame: 1000, note: 53, velocity: 127 });
+    const { left } = renderRange(kernel, 0, 1200);
+
+    expect(kernel.getVoices()).toHaveLength(0);
+    expect(allZero(left.subarray(0, 1000))).toBe(true);
+    expect(left[1000]).toBe(0.25);
+    expect(left[1063]).toBe(0.25);
   });
 
   it('plays a loaded sample at its exact frame and stops at its end', () => {

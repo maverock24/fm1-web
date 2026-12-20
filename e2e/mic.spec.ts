@@ -290,6 +290,20 @@ test('granted: record, stop, assign, pad plays the take, IndexedDB survives relo
   await expect(page.locator('[data-status="mic"]')).toHaveText('IndexedDB');
   expect(await page.evaluate(() => window.__getUserMediaCalls ?? 0)).toBe(0);
 
+  // Enable kit mode first so assigning the take later must re-send the kit
+  // patch to an already-active kit (App kitChanged override re-sync path).
+  await openKitPage(page);
+  await expect(page.locator('.fm1-kit')).toHaveAttribute(
+    'data-kit-on',
+    'false',
+  );
+  await page.locator('[data-control="KNOB2"]').click();
+  await expect(page.locator('.fm1-kit')).toHaveAttribute('data-kit-on', 'true');
+  await expect(page.locator('.fm1-engine-status')).toHaveAttribute(
+    'data-engine-status',
+    'running',
+  );
+
   const panel = page.locator('.fm1-mic');
   await expect(panel).toHaveAttribute('data-mic', 'idle');
   await expect(page.locator('[data-testid="mic-status"]')).toHaveText(
@@ -322,12 +336,9 @@ test('granted: record, stop, assign, pad plays the take, IndexedDB survives relo
     await page.evaluate(() => window.__micContextsClosed ?? 0),
   ).toBeGreaterThanOrEqual(1);
 
-  await page.locator('[data-testid="mic-assign"]').click();
-  await expect(page.locator('[data-testid="mic-assigned"]')).toHaveText(
-    'Assigned to pad 1',
-  );
-
   // The take lands in real IndexedDB, trimmed and normalised to a 0.9 peak.
+  // Wait until the sample is uploaded and a kit patch has been sent after
+  // that upload, so the assign below is the only thing that can re-sync it.
   await expect
     .poll(async () => (await readStoredTake(page)).count)
     .toBe(1);
@@ -338,14 +349,27 @@ test('granted: record, stop, assign, pad plays the take, IndexedDB survives relo
   expect(stored.frames).toBeGreaterThan(1000);
   expect(Math.abs(stored.peak - 0.9)).toBeLessThan(0.001);
   const sampleId = `rec-${stored.id}`;
+  await expect
+    .poll(async () =>
+      page.evaluate((id) => {
+        const messages = window.__workletMessages ?? [];
+        const loadIndex = messages.findIndex(
+          (message) => message.type === 'sampleLoad' && message.id === id,
+        );
+        return (
+          loadIndex >= 0 &&
+          messages
+            .slice(loadIndex + 1)
+            .some((message) => message.type === 'kit')
+        );
+      }, sampleId),
+    )
+    .toBe(true);
 
-  await openKitPage(page);
-  await expect(page.locator('.fm1-kit')).toHaveAttribute(
-    'data-kit-on',
-    'false',
+  await page.locator('[data-testid="mic-assign"]').click();
+  await expect(page.locator('[data-testid="mic-assigned"]')).toHaveText(
+    'Assigned to pad 1',
   );
-  await page.locator('[data-control="KNOB2"]').click();
-  await expect(page.locator('.fm1-kit')).toHaveAttribute('data-kit-on', 'true');
 
   // KIT page marks pad 1 with MIC and the pad grid shows the take name.
   const kitPad = page.locator('.fm1-kit [data-pad="0"]');
@@ -356,10 +380,6 @@ test('granted: record, stop, assign, pad plays the take, IndexedDB survives relo
   await expect(gridPad).toHaveText('Take 1');
   await expect(page.locator('[data-status="kit"]')).not.toHaveText('off');
 
-  await expect(page.locator('.fm1-engine-status')).toHaveAttribute(
-    'data-engine-status',
-    'running',
-  );
   await waitForKitSamplePad(page, sampleId);
   await pressPadAndExpectSamplePlay(page, sampleId);
 

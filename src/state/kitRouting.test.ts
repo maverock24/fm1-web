@@ -75,7 +75,8 @@ describe('kitRouting', () => {
       gain: 1,
     });
     const missing = kitPadForStateNote(store.getState(), 53, () => false);
-    expect(missing?.kind).toBe('empty');
+    expect(missing).toEqual(beat?.pads[0]);
+    expect(missing?.kind).toBe('sample');
     expect(kitPadForStateNote(store.getState(), 52)).toBeNull();
   });
 });

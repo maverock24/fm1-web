@@ -144,6 +144,9 @@ export default function App() {
   const [sampleStore, setSampleStore] = useState<SampleStore | null>(null);
   const [kitError, setKitError] = useState('');
   const [micSaveError, setMicSaveError] = useState('');
+  const [missingRecordings, setMissingRecordings] = useState<
+    ReadonlySet<string>
+  >(() => new Set());
   const [micSupported] = useState<boolean>(() => micSupport());
   const engineRunningRef = useRef(false);
   const engineStartingRef = useRef(false);
@@ -226,6 +229,21 @@ export default function App() {
     if (rev !== kitSyncRevRef.current) return;
     setKitError(kitLoadError ?? '');
     const latest = store.getState();
+    const missing = latest.recordings
+      .filter(
+        (recording) =>
+          !loadedSamplesRef.current.has(recordingSampleId(recording.id)),
+      )
+      .map((recording) => recording.id);
+    setMissingRecordings((prev) => {
+      if (
+        prev.size === missing.length &&
+        missing.every((id) => prev.has(id))
+      ) {
+        return prev;
+      }
+      return new Set(missing);
+    });
     if (!latest.kit.on) {
       engine.setKit(null);
       return;
@@ -582,6 +600,7 @@ export default function App() {
         octave={octave}
         onOctaveShift={handleOctaveShift}
         onTogglePlay={handleTogglePlay}
+        missingRecordings={missingRecordings}
       />
       <MidiPanel onMessage={handleMidiMessage} />
       <MicPanel

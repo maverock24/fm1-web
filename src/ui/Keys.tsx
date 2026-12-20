@@ -368,30 +368,32 @@ export function Keys({
   }
 
   return (
-    <div className="fm1-key-row" role="group" aria-label="Keys F3 to G5">
-      {KEY_LAYOUT.whites.map(({ note }) => (
-        <button
-          key={note}
-          type="button"
-          className="fm1-key"
-          data-note={note}
-          aria-label={noteName(note)}
-          aria-pressed={heldNotes.has(note)}
-          {...keyHandlers(note)}
-        />
-      ))}
-      {KEY_LAYOUT.blacks.map(({ note, leftPercent, widthPercent }) => (
-        <button
-          key={note}
-          type="button"
-          className="fm1-key fm1-key--black"
-          data-note={note}
-          aria-label={noteName(note)}
-          aria-pressed={heldNotes.has(note)}
-          style={{ left: `${leftPercent}%`, width: `${widthPercent}%` }}
-          {...keyHandlers(note)}
-        />
-      ))}
+    <div className="fm1-key-scroll">
+      <div className="fm1-key-row" role="group" aria-label="Keys F3 to G5">
+        {KEY_LAYOUT.whites.map(({ note }) => (
+          <button
+            key={note}
+            type="button"
+            className="fm1-key"
+            data-note={note}
+            aria-label={noteName(note)}
+            aria-pressed={heldNotes.has(note)}
+            {...keyHandlers(note)}
+          />
+        ))}
+        {KEY_LAYOUT.blacks.map(({ note, leftPercent, widthPercent }) => (
+          <button
+            key={note}
+            type="button"
+            className="fm1-key fm1-key--black"
+            data-note={note}
+            aria-label={noteName(note)}
+            aria-pressed={heldNotes.has(note)}
+            style={{ left: `${leftPercent}%`, width: `${widthPercent}%` }}
+            {...keyHandlers(note)}
+          />
+        ))}
+      </div>
     </div>
   );
 }
