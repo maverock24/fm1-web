@@ -213,13 +213,15 @@ export default function App() {
           handleSustain(forward.value);
           break;
         case 'pitchBend':
+          engine.pitchBend(forward.semitones);
+          break;
         case 'cc':
-          // The engine exposes no pitch bend or controller entry point yet;
-          // the bend readout above is the observable effect in this slice.
+          // CC1 on the MIDI channel is the mod wheel.
+          if (forward.controller === 1) engine.modWheel(forward.value);
           break;
       }
     },
-    [store, handleNoteOn, handleNoteOff, handleSustain],
+    [store, engine, handleNoteOn, handleNoteOff, handleSustain],
   );
 
   const handleOctaveShift = useCallback((delta: number): void => {

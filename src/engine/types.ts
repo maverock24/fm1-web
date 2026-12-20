@@ -175,12 +175,16 @@ export interface SeqPatch {
 /**
  * Events that drive the engine, each stamped with a sample frame.
  * `sustain.value` is 0 when the pedal is released and non-zero (the CC64
- * value, 1..127) while it is held.
+ * value, 1..127) while it is held. `pitchBend.semitones` is the channel bend
+ * in semitones (0 = no bend, positive = sharp). `modWheel.value` is the CC1
+ * value, 0..127.
  */
 export type EngineEvent =
   | { type: 'noteOn'; frame: number; note: number; velocity: number }
   | { type: 'noteOff'; frame: number; note: number }
   | { type: 'sustain'; frame: number; value: number }
+  | { type: 'pitchBend'; frame: number; semitones: number }
+  | { type: 'modWheel'; frame: number; value: number }
   | { type: 'setPatch'; frame: number; patch: Patch }
   | { type: 'setEffects'; frame: number; effects: EffectsPatch }
   | { type: 'arp'; frame: number; arp: ArpPatch }

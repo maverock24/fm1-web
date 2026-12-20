@@ -56,6 +56,8 @@ export class Voice {
   private readonly pitchEnv: Eg | null;
   private readonly lfo: Lfo | null;
   private pitchFactor = 1;
+  private pitchBendSemitones = 0;
+  private modWheelScale = 1;
   private released = false;
   private done = false;
 
@@ -134,6 +136,26 @@ export class Voice {
     }
   }
 
+  /**
+   * Channel pitch bend in semitones, applied on top of the pitch envelope
+   * and LFO pitch modulation. Non-finite values are ignored (treated as 0).
+   */
+  setPitchBend(semitones: number): void {
+    this.pitchBendSemitones = Number.isFinite(semitones) ? semitones : 0;
+  }
+
+  /**
+   * Scale for the LFO pitch modulation depth (PMD), 0..1. The kernel maps
+   * mod wheel (CC1) value 0..127 linearly to value/127: 0 means no LFO pitch
+   * modulation, 127 means the patch's full PMD. The default 1 leaves the
+   * patch's own PMD untouched until a mod wheel value arrives.
+   */
+  setModWheelScale(scale: number): void {
+    this.modWheelScale = Number.isFinite(scale)
+      ? Math.min(1, Math.max(0, scale))
+      : 1;
+  }
+
   /** Trigger the release stage of every operator envelope. */
   noteOff(): void {
     if (this.released) return;
@@ -162,7 +184,7 @@ export class Voice {
   nextSample(): number {
     if (!this.active) return 0;
 
-    let pitchSemitones = 0;
+    let pitchSemitones = this.pitchBendSemitones;
     if (this.pitchEnv !== null && !this.pitchEnv.finished) {
       const level = this.pitchEnv.nextSample() * 99;
       pitchSemitones += ((level - 50) / 50) * PITCH_ENV_RANGE_SEMITONES;
@@ -170,7 +192,10 @@ export class Voice {
     let ampMod = 0;
     if (this.lfo !== null) {
       this.lfo.nextSample();
-      pitchSemitones += this.lfo.pitchModulation * LFO_PITCH_RANGE_SEMITONES;
+      pitchSemitones +=
+        this.lfo.pitchModulation *
+        LFO_PITCH_RANGE_SEMITONES *
+        this.modWheelScale;
       ampMod = this.lfo.ampModulation;
     }
     const factor = pitchSemitones === 0 ? 1 : Math.pow(2, pitchSemitones / 12);

@@ -89,7 +89,7 @@ const EXPECTED_EDIT_DEFAULT: Patch = {
 const EXPECTED_SETTINGS_DEFAULT = {
   midiChannel: 'all',
   effectChannel: 2,
-  pitchBendRange: 2,
+  pitchBendRange: 12,
   masterLevel: 0.4,
   arp: { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false },
   seq: {

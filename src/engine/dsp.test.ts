@@ -82,6 +82,42 @@ function bytesOf(samples: Float32Array): Uint8Array {
   );
 }
 
+/** Frequency in Hz of the strongest DFT bin between minHz and maxHz. */
+function peakHzInRange(
+  samples: Float32Array,
+  sampleRate: number,
+  minHz: number,
+  maxHz: number,
+): number {
+  const n = samples.length;
+  const half = Math.floor(n / 2);
+  const first = Math.max(1, Math.floor((minHz * n) / sampleRate));
+  const last = Math.min(half - 1, Math.ceil((maxHz * n) / sampleRate));
+  let bestBin = first;
+  let bestMagnitude = -1;
+  for (let bin = first; bin <= last; bin++) {
+    const w = (2 * Math.PI * bin) / n;
+    const cos = Math.cos(w);
+    const sin = Math.sin(w);
+    const coeff = 2 * cos;
+    let s1 = 0;
+    let s2 = 0;
+    for (let i = 0; i < n; i++) {
+      const s0 = samples[i] + coeff * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+    }
+    const real = s1 - s2 * cos;
+    const imag = s2 * sin;
+    const magnitude = real * real + imag * imag;
+    if (magnitude > bestMagnitude) {
+      bestMagnitude = magnitude;
+      bestBin = bin;
+    }
+  }
+  return (bestBin * sampleRate) / n;
+}
+
 describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
   it('starts a noteOn at its exact frame (1000) with silence before it', () => {
     const kernel = makeKernel(sampleRate);
@@ -154,6 +190,29 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
     expect(peak).toBeGreaterThan(0);
     const rms = Math.sqrt(sumSquares / frames);
     expect(rms).toBeGreaterThan(0.01);
+  });
+
+  it('moves a single-carrier A4 peak with +12/-12 semitone pitch bend', () => {
+    const frames = 8192;
+    const binWidth = sampleRate / frames;
+    const peakWithBend = (semitones: number | null): number => {
+      const kernel = makeKernel(sampleRate);
+      kernel.handleEvent({ type: 'noteOn', frame: 0, note: 69, velocity: 127 });
+      if (semitones !== null) {
+        kernel.handleEvent({ type: 'pitchBend', frame: 0, semitones });
+      }
+      const { left } = renderRange(kernel, 0, frames);
+      return peakHzInRange(left, sampleRate, 100, 1200);
+    };
+
+    const base = peakWithBend(null);
+    expect(Math.abs(base - 440)).toBeLessThanOrEqual(2 * binWidth);
+
+    const up = peakWithBend(12);
+    expect(Math.abs(up - 880)).toBeLessThanOrEqual(2 * binWidth);
+
+    const down = peakWithBend(-12);
+    expect(Math.abs(down - 220)).toBeLessThanOrEqual(2 * binWidth);
   });
 
   it('gives byte-identical Float32Arrays for the same inputs twice', () => {

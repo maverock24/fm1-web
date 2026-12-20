@@ -51,6 +51,8 @@ export class Allocator {
   private cursor = 0;
   private seq = 0;
   private sustainDown = false;
+  private pitchBendSemitones = 0;
+  private modWheelScale = 1;
 
   constructor(patch: Patch, sampleRate: number) {
     this.patch = patch;
@@ -87,6 +89,8 @@ export class Allocator {
     }
 
     const voice = new Voice(this.patch, note, velocity, this.sampleRate);
+    voice.setPitchBend(this.pitchBendSemitones);
+    voice.setModWheelScale(this.modWheelScale);
     this.slots[target] = {
       voice,
       note,
@@ -123,6 +127,30 @@ export class Allocator {
     } else {
       slot.state = 'releasing';
       slot.voice?.noteOff();
+    }
+  }
+
+  /**
+   * Channel pitch bend in semitones: applies to every sounding voice now and
+   * to voices allocated later.
+   */
+  setPitchBend(semitones: number): void {
+    this.pitchBendSemitones = Number.isFinite(semitones) ? semitones : 0;
+    for (let i = 0; i < MAX_VOICES; i++) {
+      this.slots[i].voice?.setPitchBend(this.pitchBendSemitones);
+    }
+  }
+
+  /**
+   * LFO PMD scale 0..1: applies to every sounding voice now and to voices
+   * allocated later (see Voice.setModWheelScale).
+   */
+  setModWheelScale(scale: number): void {
+    this.modWheelScale = Number.isFinite(scale)
+      ? Math.min(1, Math.max(0, scale))
+      : 1;
+    for (let i = 0; i < MAX_VOICES; i++) {
+      this.slots[i].voice?.setModWheelScale(this.modWheelScale);
     }
   }
 

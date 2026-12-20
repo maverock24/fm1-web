@@ -85,7 +85,7 @@ export const DEFAULT_MIDI_CHANNEL: MidiChannel = 'all';
 export const DEFAULT_EFFECT_CHANNEL = 2;
 export const PITCH_BEND_RANGE_MIN = 1;
 export const PITCH_BEND_RANGE_MAX = 24;
-export const DEFAULT_PITCH_BEND_RANGE = 2;
+export const DEFAULT_PITCH_BEND_RANGE = 12;
 export const MASTER_LEVEL_MIN = 0.1;
 export const MASTER_LEVEL_MAX = 1;
 /** 0.4 leaves headroom: presets can peak around 2.5 before the master trim. */

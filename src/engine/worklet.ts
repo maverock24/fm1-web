@@ -70,6 +70,16 @@ function applyMessage(kernel: Kernel, item: QueuedMessage): void {
     case 'sustain':
       kernel.handleEvent({ type: 'sustain', frame, value: message.value });
       break;
+    case 'pitchBend':
+      kernel.handleEvent({
+        type: 'pitchBend',
+        frame,
+        semitones: message.semitones,
+      });
+      break;
+    case 'modWheel':
+      kernel.handleEvent({ type: 'modWheel', frame, value: message.value });
+      break;
     case 'transport':
       kernel.handleEvent({
         type: 'transport',

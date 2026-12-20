@@ -18,6 +18,19 @@ describe('MessageQueue', () => {
     expect(queue.length).toBe(0);
   });
 
+  it('accepts pitchBend and modWheel messages and sorts them by frame', () => {
+    const queue = new MessageQueue();
+    queue.push({ type: 'modWheel', value: 64, frame: 20 });
+    queue.push({ type: 'pitchBend', semitones: 12, frame: 10 });
+
+    const due = queue.drain(0, 128);
+    expect(due.map((item) => item.frame)).toEqual([10, 20]);
+    expect(due.map((item) => item.message.type)).toEqual([
+      'pitchBend',
+      'modWheel',
+    ]);
+  });
+
   it('keeps insertion order for equal frames', () => {
     const queue = new MessageQueue();
     queue.push({ type: 'noteOn', note: 60, velocity: 100, frame: 5 });

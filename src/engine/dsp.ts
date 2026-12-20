@@ -58,6 +58,14 @@ export class Kernel {
   private readonly seq: Sequencer;
   private queue: QueuedEvent[] = [];
   private master = 1;
+  private pitchBendSemitones = 0;
+  /**
+   * LFO PMD scale from the mod wheel (CC1). 1 leaves the patch's own PMD at
+   * full strength (also the state before any modWheel event); a modWheel
+   * event maps CC1 value 0..127 linearly to value/127, so 0 is no LFO pitch
+   * modulation and 127 is the patch's full PMD.
+   */
+  private modWheelScale = 1;
 
   constructor(
     sampleRate: number,
@@ -201,6 +209,20 @@ export class Kernel {
       case 'sustain':
         this.allocator.sustain(ev.value, frame);
         break;
+      case 'pitchBend':
+        this.pitchBendSemitones = Number.isFinite(ev.semitones)
+          ? ev.semitones
+          : 0;
+        this.allocator.setPitchBend(this.pitchBendSemitones);
+        break;
+      case 'modWheel': {
+        const value = Number.isFinite(ev.value)
+          ? Math.min(127, Math.max(0, ev.value))
+          : 127;
+        this.modWheelScale = value / 127;
+        this.allocator.setModWheelScale(this.modWheelScale);
+        break;
+      }
       case 'setPatch':
         this.patch = ev.patch;
         // Allocator holds an immutable patch reference; rebuild it so new
@@ -226,6 +248,10 @@ export class Kernel {
 
   private replaceAllocator(): void {
     this.allocator = new Allocator(this.patch, this.sampleRate);
+    // Channel state survives a patch change: new voices inherit the current
+    // bend and mod wheel scale.
+    this.allocator.setPitchBend(this.pitchBendSemitones);
+    this.allocator.setModWheelScale(this.modWheelScale);
   }
 
   private applySeqPatch(patch: SeqPatch): void {

@@ -3,10 +3,11 @@
 // The realtime context is built only inside start(), called from a gesture.
 
 import workletUrl from '../engine/worklet.ts?worker&url';
-import type { ScheduledMessage, WorkletMessage } from '../engine/protocol.ts';
+import type { WorkletMessage } from '../engine/protocol.ts';
 import type {
   ArpPatch,
   EffectsPatch,
+  EngineEvent,
   Patch,
   SeqPatch,
 } from '../engine/types.ts';
@@ -29,11 +30,13 @@ export interface Engine {
   setArp(arp: ArpPatch): void;
   setSeq(seq: SeqPatch): void;
   transport(running: boolean): void;
+  pitchBend(semitones: number): void;
+  modWheel(value: number): void;
   suspend(): Promise<void>;
   resume(): Promise<void>;
   renderOffline(
     patch: Patch,
-    events: readonly ScheduledMessage[],
+    events: readonly EngineEvent[],
     seconds: number,
     sampleRate: number,
   ): Promise<OfflineRender>;
@@ -49,7 +52,7 @@ function nodeOptions(): AudioWorkletNodeOptions {
 
 export async function renderOffline(
   patch: Patch,
-  events: readonly ScheduledMessage[],
+  events: readonly EngineEvent[],
   seconds: number,
   sampleRate: number,
 ): Promise<OfflineRender> {
@@ -134,6 +137,8 @@ export function createEngine(): Engine {
     setArp: (arp) => send({ type: 'arp', arp }),
     setSeq: (seq) => send({ type: 'seq', seq }),
     transport: (running) => send({ type: 'transport', running }),
+    pitchBend: (semitones) => send({ type: 'pitchBend', semitones }),
+    modWheel: (value) => send({ type: 'modWheel', value }),
     suspend,
     resume,
     renderOffline,

@@ -182,8 +182,10 @@ test('pitch bend moves the bend readout', async ({ page }) => {
   await sendMidi(page, [0xe0, 0x00, 0x40]);
   await expect(bend).toHaveText('+0.00 st');
 
+  // Factory bend range is 12 semitones; raw 0x7f 0x7f is 8191/8192 * 12 =
+  // about +11.9985 st, which formatBend renders as '+12.00 st'.
   await sendMidi(page, [0xe0, 0x7f, 0x7f]);
-  await expect(bend).toHaveText('+2.00 st');
+  await expect(bend).toHaveText('+12.00 st');
 });
 
 test('unsupported browser shows the honest panel and no Enable button', async ({

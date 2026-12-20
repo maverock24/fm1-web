@@ -17,6 +17,8 @@ export type WorkletMessage =
   | { type: 'noteOn'; note: number; velocity: number; frame?: number }
   | { type: 'noteOff'; note: number; frame?: number }
   | { type: 'sustain'; value: number; frame?: number }
+  | { type: 'pitchBend'; semitones: number; frame?: number }
+  | { type: 'modWheel'; value: number; frame?: number }
   | { type: 'transport'; running: boolean; frame?: number }
   | { type: 'setMaster'; level: number; frame?: number };
 
@@ -37,6 +39,8 @@ const MESSAGE_TYPES: ReadonlySet<string> = new Set([
   'noteOn',
   'noteOff',
   'sustain',
+  'pitchBend',
+  'modWheel',
   'transport',
   'setMaster',
 ]);
