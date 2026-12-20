@@ -12,11 +12,16 @@ import {
 } from 'react';
 import type { Engine } from './audio/engine.ts';
 import { createEngine } from './audio/engine.ts';
+import { applyMidiAction } from './midi/apply.ts';
+import { parseMidi } from './midi/midi.ts';
+import type { MidiMessageHandler } from './midi/midi.ts';
+import { MidiPanel } from './midi/MidiPanel.tsx';
 import { loadState, saveState } from './state/persistence.ts';
 import type { StorageLike } from './state/persistence.ts';
 import { createInitialState, createStore } from './state/store.ts';
 import type { StoreState } from './state/store.ts';
 import { Device } from './ui/Device.tsx';
+import { noteName } from './ui/Keys.tsx';
 
 /** Twelve-voice polyphony (research Q3), the engine's active-voice budget. */
 const MAX_VOICES = 12;
@@ -54,6 +59,12 @@ function syncEngine(engine: Engine, prev: StoreState, next: StoreState): void {
   }
 }
 
+/** Pitch bend readout: signed semitones with two decimals, e.g. '+0.00 st'. */
+function formatBend(semitones: number): string {
+  const magnitude = Math.abs(semitones).toFixed(2);
+  return `${semitones >= 0 ? '+' : '-'}${magnitude} st`;
+}
+
 export default function App() {
   const [storage] = useState<StorageLike | null>(() => browserStorage());
   const [store] = useState(() => {
@@ -74,6 +85,13 @@ export default function App() {
     () => new Set(),
   );
   const heldRef = useRef<Map<number, number>>(new Map());
+  const [sustainedNotes, setSustainedNotes] = useState<ReadonlySet<number>>(
+    () => new Set(),
+  );
+  const sustainedRef = useRef<Set<number>>(new Set());
+  const sustainOnRef = useRef(false);
+  const [lastNote, setLastNote] = useState<number | null>(null);
+  const [lastBend, setLastBend] = useState(0);
   const [octave, setOctave] = useState(DEFAULT_KEYBOARD_OCTAVE);
   const [playing, setPlaying] = useState(false);
   const playingRef = useRef(false);
@@ -119,11 +137,19 @@ export default function App() {
       next.set(note, velocity);
       heldRef.current = next;
       setHeldNotes(new Set(next.keys()));
+      if (sustainedRef.current.has(note)) {
+        const nextSustained = new Set(sustainedRef.current);
+        nextSustained.delete(note);
+        sustainedRef.current = nextSustained;
+        setSustainedNotes(new Set(nextSustained));
+      }
       engine.noteOn(note, velocity);
     },
     [engine, ensureEngine],
   );
 
+  // A note released while sustain (CC64) is on stays counted until the pedal
+  // is released; the engine receives the same note-off and sustain messages.
   const handleNoteOff = useCallback(
     (note: number): void => {
       if (heldRef.current.has(note)) {
@@ -132,9 +158,68 @@ export default function App() {
         heldRef.current = next;
         setHeldNotes(new Set(next.keys()));
       }
+      if (sustainOnRef.current) {
+        if (!sustainedRef.current.has(note)) {
+          const nextSustained = new Set(sustainedRef.current);
+          nextSustained.add(note);
+          sustainedRef.current = nextSustained;
+          setSustainedNotes(new Set(nextSustained));
+        }
+      } else if (sustainedRef.current.has(note)) {
+        const nextSustained = new Set(sustainedRef.current);
+        nextSustained.delete(note);
+        sustainedRef.current = nextSustained;
+        setSustainedNotes(new Set(nextSustained));
+      }
       engine.noteOff(note);
     },
     [engine],
+  );
+
+  const handleSustain = useCallback(
+    (value: number): void => {
+      const on = value >= 64;
+      sustainOnRef.current = on;
+      engine.send({ type: 'sustain', value });
+      if (!on && sustainedRef.current.size > 0) {
+        sustainedRef.current = new Set();
+        setSustainedNotes(new Set());
+      }
+    },
+    [engine],
+  );
+
+  const handleMidiMessage = useCallback<MidiMessageHandler>(
+    (data: Uint8Array | number[]): void => {
+      const current = store.getState();
+      const action = parseMidi(data, {
+        midiChannel: current.settings.midiChannel,
+        effectChannel: current.settings.effectChannel,
+        pitchBendRange: current.settings.pitchBendRange,
+      });
+      if (action === null) return;
+      if (action.type === 'noteOn') setLastNote(action.note);
+      if (action.type === 'pitchBend') setLastBend(action.semitones);
+      const forward = applyMidiAction(action, store.dispatch);
+      if (forward === null) return;
+      switch (forward.type) {
+        case 'noteOn':
+          handleNoteOn(forward.note, forward.velocity);
+          break;
+        case 'noteOff':
+          handleNoteOff(forward.note);
+          break;
+        case 'sustain':
+          handleSustain(forward.value);
+          break;
+        case 'pitchBend':
+        case 'cc':
+          // The engine exposes no pitch bend or controller entry point yet;
+          // the bend readout above is the observable effect in this slice.
+          break;
+      }
+    },
+    [store, handleNoteOn, handleNoteOff, handleSustain],
   );
 
   const handleOctaveShift = useCallback((delta: number): void => {
@@ -167,12 +252,17 @@ export default function App() {
   }, [store, engine, storage]);
 
   // Engine exposes no active-voice query, so the readout is the held-note
-  // count, capped at the 12-voice budget once the engine is running. When the
-  // engine cannot start (audio-less host) the held count keeps the UI honest.
+  // count plus notes ringing under sustain, capped at the 12-voice budget
+  // once the engine is running. When the engine cannot start (audio-less
+  // host) the held count keeps the UI honest.
+  const soundingNotes = new Set<number>([...heldNotes, ...sustainedNotes]);
   const voiceCount =
     engineStatus === 'running'
-      ? Math.min(heldNotes.size, MAX_VOICES)
-      : heldNotes.size;
+      ? Math.min(soundingNotes.size, MAX_VOICES)
+      : soundingNotes.size;
+
+  const lastNoteLabel = lastNote === null ? '--' : noteName(lastNote);
+  const bendLabel = formatBend(lastBend);
 
   const statusText =
     engineStatus === 'running'
@@ -206,6 +296,18 @@ export default function App() {
               {voiceCount}
             </span>
           </span>
+          <span className="fm1-status-item">
+            Last note{' '}
+            <span className="fm1-status-value" data-status="last-note">
+              {lastNoteLabel}
+            </span>
+          </span>
+          <span className="fm1-status-item">
+            Bend{' '}
+            <span className="fm1-status-value" data-status="bend">
+              {bendLabel}
+            </span>
+          </span>
         </div>
         <p
           className={
@@ -223,6 +325,7 @@ export default function App() {
         state={state}
         dispatch={store.dispatch}
         voiceCount={voiceCount}
+        lastNote={lastNoteLabel}
         onNoteOn={handleNoteOn}
         onNoteOff={handleNoteOff}
         heldNotes={heldNotes}
@@ -233,6 +336,7 @@ export default function App() {
         onTogglePlay={handleTogglePlay}
         onToggleRecord={handleToggleRecord}
       />
+      <MidiPanel onMessage={handleMidiMessage} />
       <p className="fm1-hint" data-hint="keyboard">
         Laptop keys: Z-M (lower) and Q-P (upper) rows play; OCT- or OCT+ shift
         the base octave (currently C{octave}).

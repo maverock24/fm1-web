@@ -10,6 +10,8 @@ export interface DeviceProps {
   state: StoreState;
   dispatch: (action: StoreAction) => void;
   voiceCount: number;
+  /** Last MIDI note name shown on HOME; defaults to '--'. */
+  lastNote?: string;
   onNoteOn: (note: number, velocity: number) => void;
   onNoteOff: (note: number) => void;
   heldNotes?: ReadonlySet<number>;
@@ -26,6 +28,7 @@ export function Device({
   state,
   dispatch,
   voiceCount,
+  lastNote,
   onNoteOn,
   onNoteOff,
   heldNotes,
@@ -38,7 +41,12 @@ export function Device({
 }: DeviceProps) {
   return (
     <div className="fm1-device">
-      <Lcd page={state.page} state={state} voiceCount={voiceCount} />
+      <Lcd
+        page={state.page}
+        state={state}
+        voiceCount={voiceCount}
+        lastNote={lastNote}
+      />
       <Controls
         state={state}
         dispatch={dispatch}

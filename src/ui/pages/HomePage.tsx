@@ -7,9 +7,15 @@ export interface HomePageProps {
   state: StoreState;
   /** Active voices; defaults to 0 when the caller has no engine yet. */
   voiceCount?: number;
+  /** Last MIDI note name (C4 = 60); defaults to '--' before any note. */
+  lastNote?: string;
 }
 
-export function HomePage({ state, voiceCount = 0 }: HomePageProps) {
+export function HomePage({
+  state,
+  voiceCount = 0,
+  lastNote = '--',
+}: HomePageProps) {
   const algorithmNumber = state.edit.algorithm + 1;
   const masterPercent = Math.round(state.settings.masterLevel * 100);
   return (
@@ -44,6 +50,12 @@ export function HomePage({ state, voiceCount = 0 }: HomePageProps) {
         <span className="fm1-label">Master</span>
         <span className="fm1-value" data-field="master">
           {masterPercent}%
+        </span>
+      </div>
+      <div className="fm1-field">
+        <span className="fm1-label">Last note</span>
+        <span className="fm1-value" data-field="lastNote">
+          {lastNote}
         </span>
       </div>
     </section>

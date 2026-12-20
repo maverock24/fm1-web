@@ -169,7 +169,7 @@ describe('store: settings clamp', () => {
     const store = createStore();
     expect(store.getState().settings).toEqual({
       midiChannel: 'all',
-      effectChannel: 1,
+      effectChannel: 2,
       pitchBendRange: 2,
       masterLevel: 0.4,
       arp: { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false },

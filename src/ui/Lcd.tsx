@@ -19,12 +19,21 @@ export interface LcdProps {
   onPage?: (p: PageId) => void;
   /** Active voice count shown on HOME; defaults to 0. */
   voiceCount?: number;
+  /** Last MIDI note name shown on HOME; defaults to '--'. */
+  lastNote?: string;
 }
 
-function renderPage(page: PageId, state: StoreState, voiceCount: number) {
+function renderPage(
+  page: PageId,
+  state: StoreState,
+  voiceCount: number,
+  lastNote: string,
+) {
   switch (page) {
     case 'HOME':
-      return <HomePage state={state} voiceCount={voiceCount} />;
+      return (
+        <HomePage state={state} voiceCount={voiceCount} lastNote={lastNote} />
+      );
     case 'ALGORITHM':
       return <AlgorithmPage state={state} />;
     case 'ENV':
@@ -44,10 +53,10 @@ function renderPage(page: PageId, state: StoreState, voiceCount: number) {
   }
 }
 
-export function Lcd({ page, state, voiceCount = 0 }: LcdProps) {
+export function Lcd({ page, state, voiceCount = 0, lastNote = '--' }: LcdProps) {
   return (
     <div className="fm1-lcd" data-page={page}>
-      {renderPage(page, state, voiceCount)}
+      {renderPage(page, state, voiceCount, lastNote)}
     </div>
   );
 }
