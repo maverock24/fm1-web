@@ -10,8 +10,9 @@
 //   SAVE                                     save the edit buffer as a user preset
 //   OCT- / OCT+                              shift the laptop-keyboard base octave
 //   PLAY / REC                               toggle transport / record state
-// Encoder behaviour: pointer drag up/down, mouse wheel or arrow keys step the
-// value; a plain click (no drag) steps up by one. SELECT cycles the page,
+// Encoder behaviour: pointer drag up/down (3 px per step for touch and pen,
+// 6 px for mouse), mouse wheel or arrow keys step the value; a plain click
+// (no drag) steps up by one. SELECT cycles the page,
 // ALGORITHM steps the patch algorithm, PRESETS steps the selected preset slot.
 //
 // KNOB1..KNOB4 per-page mapping (up = increase, down = decrease):
@@ -714,7 +715,15 @@ function knobRange(page: PageId, knob: number, state: StoreState): EncoderRange 
   }
 }
 
-const DRAG_STEP_PX = 6;
+const MOUSE_DRAG_STEP_PX = 6;
+const TOUCH_DRAG_STEP_PX = 3;
+
+/** CSS pixels of vertical drag per encoder step for a pointer type. */
+export function dragStepPx(pointerType: string): number {
+  return pointerType === 'touch' || pointerType === 'pen'
+    ? TOUCH_DRAG_STEP_PX
+    : MOUSE_DRAG_STEP_PX;
+}
 
 interface EncoderProps extends EncoderRange {
   label: EncoderLabel;
@@ -726,6 +735,7 @@ function Encoder({ label, value, min, max, onStep, onClick }: EncoderProps) {
   const dialRef = useRef<HTMLButtonElement>(null);
   const dragRef = useRef<{
     pointerId: number;
+    pointerType: string;
     lastY: number;
     remainder: number;
     moved: boolean;
@@ -739,6 +749,7 @@ function Encoder({ label, value, min, max, onStep, onClick }: EncoderProps) {
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       lastY: event.clientY,
       remainder: 0,
       moved: false,
@@ -754,9 +765,10 @@ function Encoder({ label, value, min, max, onStep, onClick }: EncoderProps) {
     const dy = drag.lastY - event.clientY;
     drag.lastY = event.clientY;
     drag.remainder += dy;
-    const steps = Math.trunc(drag.remainder / DRAG_STEP_PX);
+    const stepPx = dragStepPx(drag.pointerType);
+    const steps = Math.trunc(drag.remainder / stepPx);
     if (steps !== 0) {
-      drag.remainder -= steps * DRAG_STEP_PX;
+      drag.remainder -= steps * stepPx;
       drag.moved = true;
       onStep(steps);
     }

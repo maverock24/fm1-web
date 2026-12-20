@@ -35,6 +35,7 @@ import {
 import type { StoreState } from './state/store.ts';
 import { Device } from './ui/Device.tsx';
 import { noteName } from './ui/Keys.tsx';
+import { wrapBank } from './ui/pages/PresetsPage.tsx';
 import { MicPanel } from './ui/MicPanel.tsx';
 import type { MicRecordedTake } from './ui/MicPanel.tsx';
 
@@ -313,15 +314,23 @@ export default function App() {
       });
   }, [engine, playNote, store, syncKit]);
 
-  // Touch starts the engine from pointerdown, which is not an activation for
-  // AudioContext.resume() in Chrome. Real activation events must call resume()
-  // so a context created suspended (and one suspended on background) resumes.
+  // pointerdown/touchstart start the engine and resume where the browser
+  // treats a held first touch as activation (Safari); Chrome only counts
+  // pointerup/touchend/click/keydown, so those remain as well. A context
+  // created suspended (or suspended on background) resumes on any of them.
   useEffect(() => {
     const unlock = (): void => {
       ensureEngine();
       void engine.resume().catch(() => undefined);
     };
-    const events = ['pointerup', 'touchend', 'click', 'keydown'] as const;
+    const events = [
+      'pointerdown',
+      'touchstart',
+      'pointerup',
+      'touchend',
+      'click',
+      'keydown',
+    ] as const;
     for (const type of events) {
       window.addEventListener(type, unlock, { capture: true });
     }
@@ -671,6 +680,20 @@ export default function App() {
         onOctaveShift={handleOctaveShift}
         onTogglePlay={handleTogglePlay}
         missingRecordings={missingRecordings}
+        onSelectSlot={(slot) => store.dispatch({ type: 'selectPreset', slot })}
+        onBank={(delta) =>
+          store.dispatch({
+            type: 'setSelectedSlot',
+            slot: wrapBank(state.selectedSlot, delta),
+          })
+        }
+        onSelectKit={(kitId) => store.dispatch({ type: 'selectKit', kitId })}
+        onSelectPad={(padIndex) =>
+          store.dispatch({ type: 'selectPad', padIndex })
+        }
+        onToggleKit={() =>
+          store.dispatch({ type: 'setKitOn', on: !state.kit.on })
+        }
       />
       <MidiPanel onMessage={handleMidiMessage} />
       <MicPanel

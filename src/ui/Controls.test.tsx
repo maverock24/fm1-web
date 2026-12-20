@@ -1,9 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { KNOB_MAPPING, knobAction, presetKnobTarget } from './Controls.tsx';
+import {
+  dragStepPx,
+  KNOB_MAPPING,
+  knobAction,
+  presetKnobTarget,
+} from './Controls.tsx';
 import { BANKS, SLOTS_PER_BANK } from '../engine/presets/index.ts';
 import { DRUM_KITS } from '../engine/drums.ts';
 import type { StoreState } from '../state/store.ts';
 import { createInitialState, PAGES, reduce } from '../state/store.ts';
+
+describe('dragStepPx', () => {
+  it('uses 3 px per step for touch and pen, 6 px for mouse', () => {
+    expect(dragStepPx('touch')).toBe(3);
+    expect(dragStepPx('pen')).toBe(3);
+    expect(dragStepPx('mouse')).toBe(6);
+    expect(dragStepPx('')).toBe(6);
+  });
+});
 
 describe('presetKnobTarget', () => {
   it('browses 8 banks of 32 slots', () => {

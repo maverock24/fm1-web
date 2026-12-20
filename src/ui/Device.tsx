@@ -21,6 +21,16 @@ export interface DeviceProps {
   onTogglePlay?: () => void;
   /** Recording ids whose PCM is not loaded; their pads show the kit fallback. */
   missingRecordings?: ReadonlySet<string>;
+  /** Select a preset slot from its row button on PRESETS. */
+  onSelectSlot?: (slot: number) => void;
+  /** Move by whole banks with the PRESETS page bank buttons. */
+  onBank?: (delta: number) => void;
+  /** Select a kit from its row button on KIT. */
+  onSelectKit?: (kitId: string) => void;
+  /** Select a pad from its cell button on KIT. */
+  onSelectPad?: (padIndex: number) => void;
+  /** Toggle kit mode from the KIT page button. */
+  onToggleKit?: () => void;
 }
 
 export function Device({
@@ -35,6 +45,11 @@ export function Device({
   onOctaveShift,
   onTogglePlay,
   missingRecordings,
+  onSelectSlot,
+  onBank,
+  onSelectKit,
+  onSelectPad,
+  onToggleKit,
 }: DeviceProps) {
   const recordingNames = Object.fromEntries(
     state.recordings
@@ -49,6 +64,11 @@ export function Device({
         voiceCount={voiceCount}
         lastNote={lastNote}
         missingRecordings={missingRecordings}
+        onSelectSlot={onSelectSlot}
+        onBank={onBank}
+        onSelectKit={onSelectKit}
+        onSelectPad={onSelectPad}
+        onToggleKit={onToggleKit}
       />
       <Controls
         state={state}

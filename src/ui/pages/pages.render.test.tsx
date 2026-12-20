@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { Lcd } from '../Lcd.tsx';
 import { FxPage } from './FxPage.tsx';
+import { wrapBank } from './PresetsPage.tsx';
 import type { PageId, StoreState } from '../../state/store.ts';
 import { createInitialState, PAGES } from '../../state/store.ts';
 import type { EffectsPatch, OperatorPatch } from '../../engine/types.ts';
@@ -530,6 +531,37 @@ describe('Lcd PRESETS page', () => {
       'data-slot-index="33" data-selected="true"',
     );
   });
+
+  it('wrapBank moves whole banks and preserves the slot inside the bank', () => {
+    const bank8Slot6 = 7 * 32 + 5;
+    expect(wrapBank(bank8Slot6, 1)).toBe(5);
+    expect(wrapBank(5, -1)).toBe(bank8Slot6);
+    expect(wrapBank(33, 1)).toBe(2 * 32 + 1);
+    expect(wrapBank(0, -1)).toBe(7 * 32);
+    expect(wrapBank(2 * 32 + 7, 2)).toBe(4 * 32 + 7);
+  });
+
+  it('renders preset rows and bank buttons as real buttons', () => {
+    const state = stubState('PRESETS', {}, { selectedSlot: 0 });
+    const html = renderToStaticMarkup(
+      <Lcd
+        page="PRESETS"
+        state={state}
+        onSelectSlot={() => undefined}
+        onBank={() => undefined}
+      />,
+    );
+    expect(
+      html.match(/<button type="button"[^>]*data-slot-index=/g)?.length,
+    ).toBe(32);
+    expect(html).toMatch(
+      /<button type="button"[^>]*data-action="bank-prev"/,
+    );
+    expect(html).toMatch(
+      /<button type="button"[^>]*data-action="bank-next"/,
+    );
+    expect(html).toContain('data-slot-index="1" data-selected="true"');
+  });
 });
 
 describe('Lcd KIT page', () => {
@@ -563,6 +595,28 @@ describe('Lcd KIT page', () => {
       expect(html).toContain(`>${pad.label}<`);
     }
     expect(html).toContain('data-source="fm"');
+  });
+
+  it('renders kit rows, pads and the kit toggle as real buttons', () => {
+    const state = stubState('KIT');
+    const html = renderToStaticMarkup(
+      <Lcd
+        page="KIT"
+        state={state}
+        onSelectKit={() => undefined}
+        onSelectPad={() => undefined}
+        onToggleKit={() => undefined}
+      />,
+    );
+    expect(
+      html.match(/<button type="button"[^>]*data-kit-entry=/g)?.length,
+    ).toBe(DRUM_KITS.length);
+    expect(
+      html.match(/<button type="button"[^>]*data-pad-index=/g)?.length,
+    ).toBe(16);
+    expect(html).toMatch(
+      /<button type="button"[^>]*data-action="kit-toggle"/,
+    );
   });
 
   it('marks the selected pad and shows the OFF badge when kit mode is off', () => {
