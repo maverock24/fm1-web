@@ -5,6 +5,8 @@ import { FxPage } from './FxPage.tsx';
 import type { PageId, StoreState } from '../../state/store.ts';
 import { createInitialState } from '../../state/store.ts';
 import type { EffectsPatch, OperatorPatch } from '../../engine/types.ts';
+import { SEQ_STEPS } from '../../engine/seq.ts';
+import { PRESETS } from '../../engine/presets/index.ts';
 
 function stubState(
   page: PageId,
@@ -351,18 +353,134 @@ describe('Lcd FX page', () => {
   });
 });
 
-describe('Lcd placeholder pages', () => {
-  const placeholderPages: PageId[] = ['ARP', 'SEQ', 'PRESETS'];
+describe('Lcd ARP page', () => {
+  const modeNames = ['up', 'down', 'up-down', 'down-up', 'random', 'played', 'off'];
 
-  for (const page of placeholderPages) {
-    it(`renders the ${page} placeholder section`, () => {
-      const state = stubState(page);
-      const html = renderToStaticMarkup(<Lcd page={page} state={state} />);
-      expect(html).toContain(`data-page="${page}"`);
-      expect(html).toMatch(
-        new RegExp(`<section[^>]*data-page="${page}"[^>]*>`),
-      );
-      expect(html).toContain(`<h2 class="fm1-page-title">${page}</h2>`);
+  it('shows the seven arp mode names in device order and highlights the active one', () => {
+    const base = createInitialState();
+    const state = stubState('ARP', {}, {
+      settings: {
+        ...base.settings,
+        arp: { mode: 'upDown', octave: 3, gate: 75, tempo: 180, swing: true },
+      },
     });
-  }
+    const html = renderToStaticMarkup(<Lcd page="ARP" state={state} />);
+    expect(html).toContain('data-page="ARP"');
+    expect(html).toContain(
+      'data-mode-order="up,down,upDown,downUp,random,played,off"',
+    );
+    const listStart = html.indexOf('data-mode-order=');
+    const positions = modeNames.map((name) =>
+      html.indexOf(`>${name}<`, listStart),
+    );
+    for (const position of positions) expect(position).toBeGreaterThan(-1);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+    expect(html).toContain('data-mode="upDown" data-active="true"');
+    expect(html).toContain('data-mode="off" data-active="false"');
+    expect(html).toContain('data-field="mode">up-down<');
+    expect(html).toContain('data-field="octave">3<');
+    expect(html).toContain('data-field="gate">75%<');
+    expect(html).toContain('data-field="tempo">180<');
+    expect(html).toContain('data-field="swing">ON<');
+  });
+
+  it('shows the default arp settings with the mode off and swing off', () => {
+    const state = stubState('ARP');
+    const html = renderToStaticMarkup(<Lcd page="ARP" state={state} />);
+    expect(html).toContain('data-mode="off" data-active="true"');
+    expect(html).toContain('data-field="mode">off<');
+    expect(html).toContain('data-field="octave">1<');
+    expect(html).toContain('data-field="gate">50%<');
+    expect(html).toContain('data-field="tempo">120<');
+    expect(html).toContain('data-field="swing">OFF<');
+  });
+});
+
+describe('Lcd SEQ page', () => {
+  it('shows 16 step cells with literal note names, rests, cursor and play/rec indicators', () => {
+    const base = createInitialState();
+    const notes: readonly (number | null)[] = [
+      60, null, 61, 69, 21,
+    ];
+    const state = stubState('SEQ', {}, {
+      settings: {
+        ...base.settings,
+        seq: {
+          bank: 1,
+          steps: base.settings.seq.steps.map((step, index) =>
+            index < notes.length
+              ? { note: notes[index] ?? null, velocity: 100 }
+              : step,
+          ),
+        },
+      },
+    });
+    const html = renderToStaticMarkup(<Lcd page="SEQ" state={state} />);
+    expect(html).toContain('data-page="SEQ"');
+    const cells = html.split('data-step="').length - 1;
+    expect(cells).toBe(SEQ_STEPS);
+    // Bank 2 of 2 is the active bank; the switch indicator lists both banks.
+    expect(html).toContain('data-field="bank">Bank 2/2<');
+    expect(html).toContain('data-bank-switch="1" data-active="false"');
+    expect(html).toContain('data-bank-switch="2" data-active="true"');
+    // C4 = 60, C#4 = 61, A4 = 69, A0 = 21; step 2 is a rest.
+    expect(html).toContain('data-step="1" data-note="60" data-cursor="true"');
+    expect(html).toContain('>C4<');
+    expect(html).toContain('data-step="2" data-note="rest"');
+    expect(html).toContain('>-<');
+    expect(html).toContain('>C#4<');
+    expect(html).toContain('>A4<');
+    expect(html).toContain('>A0<');
+    expect(html).toContain('data-field="cursor">1<');
+    expect(html).toContain('data-field="play" data-on="false"');
+    expect(html).toContain('data-field="rec" data-on="false"');
+    expect(html).toContain('PLAY OFF');
+    expect(html).toContain('REC OFF');
+  });
+
+  it('shows bank 1 with all rests by default', () => {
+    const state = stubState('SEQ');
+    const html = renderToStaticMarkup(<Lcd page="SEQ" state={state} />);
+    expect(html).toContain('data-field="bank">Bank 1/2<');
+    expect(html).toContain('data-bank-switch="1" data-active="true"');
+    expect(html.split('data-note="rest"').length - 1).toBe(SEQ_STEPS);
+  });
+});
+
+describe('Lcd PRESETS page', () => {
+  it('shows the 32 clean-room names of bank 1 with the selected slot highlighted and the SAVE hint', () => {
+    const state = stubState('PRESETS', {}, { selectedSlot: 0 });
+    const html = renderToStaticMarkup(<Lcd page="PRESETS" state={state} />);
+    expect(html).toContain('data-page="PRESETS"');
+    expect(html).toContain('data-bank="1"');
+    expect(html).toContain('data-field="bank">1/4<');
+    expect(html).toContain('data-field="slot">1<');
+    expect(html.split('data-slot-index="').length - 1).toBe(32);
+    // Literal known preset from the clean-room bank (slot 0) and the selection.
+    expect(html).toContain('>SUB GLASS<');
+    expect(PRESETS[0].name).toBe('SUB GLASS');
+    expect(html).toContain(
+      'data-slot-index="1" data-selected="true"',
+    );
+    expect(html).toContain(
+      'data-slot-index="2" data-selected="false"',
+    );
+    expect(html).toContain('SAVE');
+    // Bank 1 holds slots 0..31; bank 2 names are not shown here.
+    expect(html).not.toContain(`>${PRESETS[32].name}<`);
+  });
+
+  it('switches to bank 2 and slot 2 for selectedSlot 33', () => {
+    const state = stubState('PRESETS', {}, { selectedSlot: 33 });
+    const html = renderToStaticMarkup(<Lcd page="PRESETS" state={state} />);
+    expect(html).toContain('data-bank="2"');
+    expect(html).toContain('data-field="bank">2/4<');
+    expect(html).toContain('data-field="slot">2<');
+    expect(PRESETS[33].name).toBe('MALLET BED');
+    expect(html).toContain('>MALLET BED<');
+    expect(html).toContain(
+      'data-slot-index="34" data-selected="true"',
+    );
+    expect(html).not.toContain('>SUB GLASS<');
+  });
 });

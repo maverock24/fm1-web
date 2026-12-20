@@ -1,20 +1,16 @@
 // The 240x240 LCD frame and page router. Pure React with no DOM access, so
-// it renders to static markup in Node tests. Later slices replace the
-// placeholder pages with real page components.
+// it renders to static markup in Node tests.
 
 import type { PageId, StoreState } from '../state/store.ts';
 import { AlgorithmPage } from './pages/AlgorithmPage.tsx';
+import { ArpPage } from './pages/ArpPage.tsx';
 import { EnvPage } from './pages/EnvPage.tsx';
 import { FxPage } from './pages/FxPage.tsx';
 import { GloPage } from './pages/GloPage.tsx';
 import { HomePage } from './pages/HomePage.tsx';
 import { LfoPage } from './pages/LfoPage.tsx';
-
-/** Pages still waiting for their own slice. */
-type PlaceholderPageId = Exclude<
-  PageId,
-  'HOME' | 'ALGORITHM' | 'ENV' | 'LFO' | 'FX' | 'GLO'
->;
+import { PresetsPage } from './pages/PresetsPage.tsx';
+import { SeqPage } from './pages/SeqPage.tsx';
 
 export interface LcdProps {
   page: PageId;
@@ -25,26 +21,7 @@ export interface LcdProps {
   voiceCount?: number;
 }
 
-function Placeholder({ page }: { page: PlaceholderPageId }) {
-  return (
-    <section
-      className="fm1-page fm1-placeholder-page"
-      data-page={page}
-      data-placeholder="true"
-    >
-      <header className="fm1-page-header">
-        <h2 className="fm1-page-title">{page}</h2>
-      </header>
-      <p className="fm1-placeholder">Not wired yet.</p>
-    </section>
-  );
-}
-
-function renderPage(
-  page: PageId,
-  state: StoreState,
-  voiceCount: number,
-) {
+function renderPage(page: PageId, state: StoreState, voiceCount: number) {
   switch (page) {
     case 'HOME':
       return <HomePage state={state} voiceCount={voiceCount} />;
@@ -59,9 +36,11 @@ function renderPage(
     case 'GLO':
       return <GloPage state={state} />;
     case 'ARP':
+      return <ArpPage state={state} />;
     case 'SEQ':
+      return <SeqPage state={state} />;
     case 'PRESETS':
-      return <Placeholder page={page} />;
+      return <PresetsPage state={state} />;
   }
 }
 
