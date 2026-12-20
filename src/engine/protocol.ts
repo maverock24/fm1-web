@@ -1,0 +1,99 @@
+// Message protocol between the main thread and the fm1-processor worklet,
+// plus the frame-ordered queue that hands due messages to a render block.
+// Pure TypeScript: no Web Audio, no DOM, no Math.random.
+
+import type { ArpPatch, EffectsPatch, Patch, SeqPatch } from './types.ts';
+
+/**
+ * Messages the main thread posts to the worklet. `frame` is the absolute
+ * sample frame the message is due at; when it is absent the message applies
+ * at the next render block.
+ */
+export type WorkletMessage =
+  | { type: 'patch'; patch: Patch; frame?: number }
+  | { type: 'fx'; effects: EffectsPatch; frame?: number }
+  | { type: 'arp'; arp: ArpPatch; frame?: number }
+  | { type: 'seq'; seq: SeqPatch; frame?: number }
+  | { type: 'noteOn'; note: number; velocity: number; frame?: number }
+  | { type: 'noteOff'; note: number; frame?: number }
+  | { type: 'sustain'; value: number; frame?: number }
+  | { type: 'transport'; running: boolean; frame?: number }
+  | { type: 'setMaster'; level: number; frame?: number };
+
+/** A protocol message with a required frame deadline. */
+export type ScheduledMessage = WorkletMessage & { frame: number };
+
+/** A message taken from the queue together with its resolved frame. */
+export interface QueuedMessage {
+  frame: number;
+  message: WorkletMessage;
+}
+
+const MESSAGE_TYPES: ReadonlySet<string> = new Set([
+  'patch',
+  'fx',
+  'arp',
+  'seq',
+  'noteOn',
+  'noteOff',
+  'sustain',
+  'transport',
+  'setMaster',
+]);
+
+function parseMessage(raw: unknown): WorkletMessage | null {
+  if (typeof raw !== 'object' || raw === null) return null;
+  const type = (raw as { type?: unknown }).type;
+  if (typeof type !== 'string' || !MESSAGE_TYPES.has(type)) return null;
+  return raw as WorkletMessage;
+}
+
+function resolveFrame(message: WorkletMessage, fallback: number): number {
+  const now = Number.isFinite(fallback) ? Math.floor(fallback) : 0;
+  const frame = message.frame;
+  if (typeof frame !== 'number' || !Number.isFinite(frame)) return now;
+  return Math.floor(frame);
+}
+
+/**
+ * Queue of postMessage payloads ordered by frame. Equal frames keep their
+ * insertion order. Unknown message types are dropped silently because the
+ * port carries arbitrary structured clones.
+ */
+export class MessageQueue {
+  private pending: QueuedMessage[] = [];
+
+  /** Number of messages still waiting for a later block. */
+  get length(): number {
+    return this.pending.length;
+  }
+
+  /**
+   * Accept a raw payload. `nowFrame` is the deadline for a message that
+   * carries no frame of its own.
+   */
+  push(raw: unknown, nowFrame = 0): void {
+    const message = parseMessage(raw);
+    if (message === null) return;
+    const frame = resolveFrame(message, nowFrame);
+    let index = this.pending.length;
+    while (index > 0 && this.pending[index - 1].frame > frame) index -= 1;
+    this.pending.splice(index, 0, { frame, message });
+  }
+
+  /**
+   * Remove and return every message due at or before `blockEnd`, in queue
+   * order. A message whose frame is already before `blockStart` is clamped to
+   * `blockStart`; messages beyond `blockEnd` stay queued.
+   */
+  drain(blockStart: number, blockEnd: number): QueuedMessage[] {
+    const due: QueuedMessage[] = [];
+    while (this.pending.length > 0 && this.pending[0].frame <= blockEnd) {
+      const item = this.pending.shift();
+      if (item === undefined) break;
+      const frame = item.frame < blockStart ? blockStart : item.frame;
+      due.push({ frame, message: item.message });
+    }
+    return due;
+  }
+}

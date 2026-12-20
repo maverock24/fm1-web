@@ -1,0 +1,131 @@
+// Main-thread engine for fm1-web: a lazy realtime AudioContext with one
+// AudioWorkletNode, send helpers, and an OfflineAudioContext render path.
+// The realtime context is built only inside start(), called from a gesture.
+
+import workletUrl from '../engine/worklet.ts?worker&url';
+import type { ScheduledMessage, WorkletMessage } from '../engine/protocol.ts';
+import type {
+  ArpPatch,
+  EffectsPatch,
+  Patch,
+  SeqPatch,
+} from '../engine/types.ts';
+
+const PROCESSOR_NAME = 'fm1-processor';
+
+export interface OfflineRender {
+  left: Float32Array;
+  right: Float32Array;
+  sampleRate: number;
+}
+
+export interface Engine {
+  start(): Promise<void>;
+  send(message: WorkletMessage): void;
+  noteOn(note: number, velocity: number): void;
+  noteOff(note: number): void;
+  setPatch(patch: Patch): void;
+  setEffects(effects: EffectsPatch): void;
+  setArp(arp: ArpPatch): void;
+  setSeq(seq: SeqPatch): void;
+  transport(running: boolean): void;
+  suspend(): Promise<void>;
+  resume(): Promise<void>;
+  renderOffline(
+    patch: Patch,
+    events: readonly ScheduledMessage[],
+    seconds: number,
+    sampleRate: number,
+  ): Promise<OfflineRender>;
+}
+
+function nodeOptions(): AudioWorkletNodeOptions {
+  return {
+    numberOfInputs: 0,
+    numberOfOutputs: 1,
+    outputChannelCount: [2],
+  };
+}
+
+export async function renderOffline(
+  patch: Patch,
+  events: readonly ScheduledMessage[],
+  seconds: number,
+  sampleRate: number,
+): Promise<OfflineRender> {
+  const rate =
+    Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 44100;
+  const frames = Math.max(1, Math.ceil(seconds * rate));
+  const ctx = new OfflineAudioContext(2, frames, rate);
+  await ctx.audioWorklet.addModule(workletUrl);
+  const node = new AudioWorkletNode(ctx, PROCESSOR_NAME, nodeOptions());
+  node.connect(ctx.destination);
+  const initial: WorkletMessage = { type: 'patch', patch, frame: 0 };
+  node.port.postMessage(initial);
+  for (const event of events) node.port.postMessage(event);
+  const buffer = await ctx.startRendering();
+  return {
+    left: buffer.getChannelData(0),
+    right: buffer.getChannelData(1),
+    sampleRate: buffer.sampleRate,
+  };
+}
+
+export function createEngine(): Engine {
+  let ctx: AudioContext | null = null;
+  let node: AudioWorkletNode | null = null;
+  let started: Promise<void> | null = null;
+  let loadedModuleUrl: string | null = null;
+
+  const send = (message: WorkletMessage): void => {
+    node?.port.postMessage(message);
+  };
+
+  const start = (): Promise<void> => {
+    if (started !== null) return started;
+    started = (async () => {
+      const audioContext = new AudioContext();
+      ctx = audioContext;
+      if (loadedModuleUrl !== workletUrl) {
+        await audioContext.audioWorklet.addModule(workletUrl);
+        loadedModuleUrl = workletUrl;
+      }
+      const workletNode = new AudioWorkletNode(
+        audioContext,
+        PROCESSOR_NAME,
+        nodeOptions(),
+      );
+      workletNode.connect(audioContext.destination);
+      node = workletNode;
+    })();
+    started.catch(() => {
+      started = null;
+      ctx = null;
+      node = null;
+    });
+    return started;
+  };
+
+  const suspend = async (): Promise<void> => {
+    if (ctx !== null) await ctx.suspend();
+  };
+
+  const resume = async (): Promise<void> => {
+    if (ctx !== null) await ctx.resume();
+  };
+
+  return {
+    start,
+    send,
+    noteOn: (note, velocity) => send({ type: 'noteOn', note, velocity }),
+    noteOff: (note) => send({ type: 'noteOff', note }),
+    setPatch: (patch) => send({ type: 'patch', patch }),
+    setEffects: (effects) => send({ type: 'fx', effects }),
+    setArp: (arp) => send({ type: 'arp', arp }),
+    setSeq: (seq) => send({ type: 'seq', seq }),
+    transport: (running) => send({ type: 'transport', running }),
+    suspend,
+    resume,
+    renderOffline,
+  };
+}

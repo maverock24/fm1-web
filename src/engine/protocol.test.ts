@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { MessageQueue } from './protocol.ts';
+
+describe('MessageQueue', () => {
+  it('sorts messages by frame', () => {
+    const queue = new MessageQueue();
+    queue.push({ type: 'noteOff', note: 69, frame: 30 });
+    queue.push({ type: 'noteOn', note: 60, velocity: 100, frame: 10 });
+    queue.push({ type: 'sustain', value: 127, frame: 20 });
+
+    const due = queue.drain(0, 100);
+    expect(due.map((item) => item.frame)).toEqual([10, 20, 30]);
+    expect(due.map((item) => item.message.type)).toEqual([
+      'noteOn',
+      'sustain',
+      'noteOff',
+    ]);
+    expect(queue.length).toBe(0);
+  });
+
+  it('keeps insertion order for equal frames', () => {
+    const queue = new MessageQueue();
+    queue.push({ type: 'noteOn', note: 60, velocity: 100, frame: 5 });
+    queue.push({ type: 'noteOn', note: 64, velocity: 100, frame: 5 });
+    queue.push({ type: 'noteOn', note: 67, velocity: 100, frame: 5 });
+
+    const due = queue.drain(0, 128);
+    expect(due).toHaveLength(3);
+    expect(
+      due.map((item) => (item.message.type === 'noteOn' ? item.message.note : -1)),
+    ).toEqual([60, 64, 67]);
+  });
+
+  it('ignores unknown message types without throwing', () => {
+    const queue = new MessageQueue();
+    expect(() => {
+      queue.push({ type: 'bogus', frame: 0 });
+      queue.push({ frame: 0 });
+      queue.push(null);
+      queue.push(undefined);
+      queue.push(42);
+      queue.push('noteOn');
+    }).not.toThrow();
+    expect(queue.length).toBe(0);
+    expect(queue.drain(0, 128)).toEqual([]);
+
+    queue.push({ type: 'noteOn', note: 69, velocity: 100, frame: 0 });
+    expect(queue.drain(0, 128)).toHaveLength(1);
+  });
+
+  it('clamps an event whose frame is in the past to the block start', () => {
+    const queue = new MessageQueue();
+    queue.push({ type: 'noteOn', note: 69, velocity: 100, frame: 10 });
+
+    const due = queue.drain(2000, 2128);
+    expect(due).toHaveLength(1);
+    expect(due[0].frame).toBe(2000);
+    expect(due[0].message.type).toBe('noteOn');
+    expect(queue.length).toBe(0);
+  });
+
+  it('leaves an event beyond the block end queued', () => {
+    const queue = new MessageQueue();
+    queue.push({ type: 'noteOff', note: 69, frame: 500 });
+
+    expect(queue.drain(0, 128)).toEqual([]);
+    expect(queue.length).toBe(1);
+    expect(queue.drain(256, 384)).toEqual([]);
+    expect(queue.length).toBe(1);
+
+    const due = queue.drain(384, 512);
+    expect(due).toHaveLength(1);
+    expect(due[0].frame).toBe(500);
+    expect(due[0].message.type).toBe('noteOff');
+    expect(queue.length).toBe(0);
+  });
+
+  it('treats a missing frame as the given now frame', () => {
+    const queue = new MessageQueue();
+    queue.push({ type: 'noteOn', note: 60, velocity: 100 }, 1024);
+
+    const due = queue.drain(1024, 1152);
+    expect(due).toHaveLength(1);
+    expect(due[0].frame).toBe(1024);
+  });
+});
