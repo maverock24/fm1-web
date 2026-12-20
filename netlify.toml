@@ -23,6 +23,13 @@
   [headers.values]
     Cache-Control = "public, max-age=0, must-revalidate"
 
+# Sample kits are versioned by filename; cache for a week. Netlify sets the
+# WAV Content-Type from the .wav extension.
+[[headers]]
+  for = "/samples/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800"
+
 # Carried over from Quizzy's netlify.toml unchanged.
 [[headers]]
   for = "/*"

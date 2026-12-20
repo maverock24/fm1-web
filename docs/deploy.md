@@ -81,6 +81,13 @@ browser or the `web_url_read` tool, or a one-off Playwright script:
    `Cache-Control: public, max-age=0, must-revalidate` on `/index.html`.
 4. Check response headers on the hashed bundle under `/assets/*.js` and
    `/assets/*.css`: `Cache-Control: public, max-age=31536000, immutable`.
+5. Check a sample asset, e.g. https://fm1-web.netlify.app/samples/beat/p00.wav:
+   it returns `200` with `Cache-Control: public, max-age=604800` (rule added in
+   S24) and a WAV `Content-Type` set by Netlify from the `.wav` extension. The
+   security headers from `/*` apply there too.
+6. Open the KIT page: the active kit name, the six drum kits, the 4x4 pad grid
+   and the mic record panel (honest unsupported state on browsers without
+   `getUserMedia`). On a tablet the touch targets are at least 44 px.
 
 ## Re-deploying after a change
 
@@ -94,3 +101,7 @@ The script re-runs the gate and the build, pushes `main` to GitHub, and
 uploads `dist/` to production with the new short SHA as the deploy message. To
 confirm the deploy went out, open the production URL and check the `Cache-Control`
 on `/index.html` (it must not be cached) and that the new bundle hash is served.
+`netlify.toml` header rules only take effect on a fresh deploy: after editing it,
+re-deploy and check `/samples/*` serves `Cache-Control: public, max-age=604800`
+while `/assets/*` stays immutable and the SPA rewrite and security headers
+remain intact.

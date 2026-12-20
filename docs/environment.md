@@ -27,6 +27,25 @@ For a web page, use `searxng`/`web_url_read`, not `curl` (see below).
 | Netlify binary | no global `netlify`; use `npx --yes netlify-cli` |
 | Playwright browsers | `~/.cache/ms-playwright` holds `chromium-1208` and `chromium-1260` (plus headless shells and ffmpeg); this repo pins `@playwright/test` 1.66.1 matching 1260, no download needed |
 
+## Sample tooling probe
+
+Probed 2026-12-20 (rerun in S24, same result as S1):
+
+| Tool / route | Result |
+| --- | --- |
+| `7z`, `7za`, `7zr` | absent |
+| `bsdtar` | absent |
+| Python `py7zr` | absent (`ModuleNotFoundError: No module named 'py7zr'`) |
+| `unzip` | `/usr/bin/unzip` |
+| `ffmpeg` | `/usr/bin/ffmpeg` |
+| `flac` | `/usr/bin/flac` |
+| FreePats Git repos | `git clone` works (the sampled kits were built from these clones) |
+| `@teropa/drumkit@1.1.0` | `npm pack` works |
+
+Consequence: the `.7z` release archives are not used. `scripts/build-samples.mjs`
+fetches the FreePats Git clones and the npm tarball, then converts with the host
+`ffmpeg`. Details in `SAMPLES.md`.
+
 ## Git hooks
 
 The repo carries its hooks in `.githooks/`. Enable them per clone:
