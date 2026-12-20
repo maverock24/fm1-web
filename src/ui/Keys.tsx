@@ -8,12 +8,20 @@
 // on keyup (or blur) at the fixed laptop-key velocity. Laptop keyboard rows
 // Z-M and Q-P (plus the sharp digits) play from the base octave chosen with
 // OCT-/OCT+ in Controls.
+//
+// Kit mode (kit.on): the key row becomes a 4x4 pad grid for the active kit.
+// The 16 pads map to MIDI notes 53..68 (KIT_PAD_BASE_NOTE + pad index) and
+// carry the kit pad labels, or the assigned recording's name for a pad with
+// a mic override. Pads reuse the key pointer/key handlers and velocity
+// derivation, and pressing a pad also selects it via onSelectPad.
 
 import { useLayoutEffect, useRef } from 'react';
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
 } from 'react';
+import { DRUM_KITS, KIT_PAD_BASE_NOTE } from '../engine/drums.ts';
+import type { PadOverride } from '../state/store.ts';
 
 /** First key on the device: F3 = MIDI 53. */
 export const FIRST_KEY_NOTE = 53;
@@ -138,6 +146,27 @@ const KEY_LAYOUT = buildKeyLayout();
 
 const EMPTY_HELD: ReadonlySet<number> = new Set();
 
+const PAD_GRID_STYLE = {
+  display: 'grid',
+  gridTemplateColumns: 'repeat(4, 1fr)',
+  gridAutoRows: '1fr',
+  gap: '4px',
+  width: '100%',
+  maxWidth: '720px',
+  height: '192px',
+  touchAction: 'none',
+  userSelect: 'none',
+} as const;
+
+/** Kit state shown by the pad layer; recorded names keyed by recording id. */
+export interface KeysKit {
+  on: boolean;
+  activeKitId: string;
+  padIndex: number;
+  overrides: readonly PadOverride[];
+  recordingNames?: Readonly<Record<string, string>>;
+}
+
 export interface KeysProps {
   onNoteOn: (note: number, velocity: number) => void;
   onNoteOff: (note: number) => void;
@@ -145,6 +174,10 @@ export interface KeysProps {
   octave: number;
   /** Notes currently held, used for aria-pressed visual feedback. */
   heldNotes?: ReadonlySet<number>;
+  /** When `on`, the keys render the 16-pad layer instead of the 27 keys. */
+  kit?: KeysKit;
+  /** Called when a pad is pressed so the store can select that pad. */
+  onSelectPad?: (padIndex: number) => void;
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -159,6 +192,8 @@ export function Keys({
   onNoteOff,
   octave,
   heldNotes = EMPTY_HELD,
+  kit,
+  onSelectPad,
 }: KeysProps) {
   const activePointersRef = useRef<Map<number, number>>(new Map());
   const pressedKeysRef = useRef<Map<string, number>>(new Map());
@@ -211,6 +246,7 @@ export function Keys({
   const handlePointerDown = (
     note: number,
     event: ReactPointerEvent<HTMLButtonElement>,
+    onPress?: () => void,
   ): void => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (activePointersRef.current.has(note)) return;
@@ -225,6 +261,7 @@ export function Keys({
       Math.max(1, Math.round(1 + (1 - depth) * 126)),
     );
     activePointersRef.current.set(note, event.pointerId);
+    onPress?.();
     onNoteOn(note, velocity);
   };
 
@@ -241,12 +278,14 @@ export function Keys({
   const handleKeyDown = (
     note: number,
     event: ReactKeyboardEvent<HTMLButtonElement>,
+    onPress?: () => void,
   ): void => {
     if (event.key !== 'Enter' && event.key !== ' ') return;
     event.preventDefault();
     if (event.repeat) return;
     if (keyboardNotesRef.current.has(note)) return;
     keyboardNotesRef.current.add(note);
+    onPress?.();
     onNoteOn(note, LAPTOP_KEY_VELOCITY);
   };
 
@@ -267,9 +306,9 @@ export function Keys({
     onNoteOff(note);
   };
 
-  const keyHandlers = (note: number) => ({
+  const keyHandlers = (note: number, onPress?: () => void) => ({
     onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) =>
-      handlePointerDown(note, event),
+      handlePointerDown(note, event, onPress),
     onPointerUp: (event: ReactPointerEvent<HTMLButtonElement>) =>
       handlePointerRelease(note, event),
     onPointerCancel: (event: ReactPointerEvent<HTMLButtonElement>) =>
@@ -277,11 +316,56 @@ export function Keys({
     onPointerLeave: (event: ReactPointerEvent<HTMLButtonElement>) =>
       handlePointerRelease(note, event),
     onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) =>
-      handleKeyDown(note, event),
+      handleKeyDown(note, event, onPress),
     onKeyUp: (event: ReactKeyboardEvent<HTMLButtonElement>) =>
       handleKeyUp(note, event),
     onBlur: () => handleBlur(note),
   });
+
+  if (kit?.on === true) {
+    const drumKit =
+      DRUM_KITS.find((candidate) => candidate.id === kit.activeKitId) ??
+      DRUM_KITS[0];
+    const overridesByPad = new Map(
+      kit.overrides
+        .filter((override) => override.kitId === drumKit.id)
+        .map((override) => [override.padIndex, override] as const),
+    );
+    return (
+      <div
+        className="fm1-pad-grid"
+        role="group"
+        aria-label="Drum pads 1 to 16"
+        style={PAD_GRID_STYLE}
+      >
+        {drumKit.pads.map((pad) => {
+          const note = KIT_PAD_BASE_NOTE + pad.index;
+          const override = overridesByPad.get(pad.index);
+          const recordingName =
+            override === undefined
+              ? undefined
+              : kit.recordingNames?.[override.recordingId];
+          const label = recordingName ?? pad.label;
+          const selected = pad.index === kit.padIndex;
+          return (
+            <button
+              key={pad.index}
+              type="button"
+              className={selected ? 'fm1-pad fm1-pad--selected' : 'fm1-pad'}
+              data-pad={pad.index}
+              data-note={note}
+              data-pad-selected={selected ? 'true' : 'false'}
+              aria-label={`Pad ${pad.index + 1} ${label}`}
+              aria-pressed={heldNotes.has(note)}
+              {...keyHandlers(note, () => onSelectPad?.(pad.index))}
+            >
+              {label}
+            </button>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div className="fm1-key-row" role="group" aria-label="Keys F3 to G5">

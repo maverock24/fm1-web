@@ -27,6 +27,9 @@
 //             KNOB3 effect channel 1..16, KNOB4 pitch bend range 1..24
 //   ARP       KNOB1 mode (cycles ARP_MODES), KNOB2 octave 1..4,
 //             KNOB3 gate 0..100, KNOB4 tempo 20..600 (step 5)
+//   KIT       KNOB1 kit (cycles DRUM_KITS, wraps), KNOB2 kit on/off
+//             (toggles on any step), KNOB3 pad 0..15 (wraps),
+//             KNOB4 no-op (pad source, reserved)
 //   SEQ       KNOB1 bank 0..1, KNOB2 cursor step 0..15 (wraps),
 //             KNOB3 cursor note (rest at -1, then 0..127),
 //             KNOB4 cursor velocity 1..127
@@ -40,6 +43,7 @@ import type {
   PointerEvent as ReactPointerEvent,
 } from 'react';
 import { ARP_MODES } from '../engine/arp.ts';
+import { DRUM_KITS } from '../engine/drums.ts';
 import { BANKS, SLOTS_PER_BANK } from '../engine/presets/index.ts';
 import { SEQ_STEPS } from '../engine/seq.ts';
 import type { OperatorPatch, Patch } from '../engine/types.ts';
@@ -183,7 +187,7 @@ function withSelectedOperator(
   };
 }
 
-function knobAction(
+export function knobAction(
   page: PageId,
   knob: number,
   delta: number,
@@ -512,9 +516,35 @@ function knobAction(
       }
       return null;
     }
-    case 'KIT':
-      // S17 wires the KIT knob actions.
+    case 'KIT': {
+      if (knob === 0) {
+        const index = DRUM_KITS.findIndex(
+          (kit) => kit.id === state.kit.activeKitId,
+        );
+        const next = wrapInt(
+          (index < 0 ? 0 : index) + delta,
+          0,
+          DRUM_KITS.length - 1,
+        );
+        return { type: 'selectKit', kitId: DRUM_KITS[next].id };
+      }
+      if (knob === 1) {
+        // Any step (up or down) flips the kit on/off state.
+        return { type: 'setKitOn', on: !state.kit.on };
+      }
+      if (knob === 2) {
+        return {
+          type: 'selectPad',
+          padIndex: wrapInt(
+            state.kit.padIndex + delta,
+            KIT_PAD_MIN,
+            KIT_PAD_MAX,
+          ),
+        };
+      }
+      // KNOB4 (pad source) is a no-op in this slice.
       return null;
+    }
   }
 }
 
@@ -662,9 +692,25 @@ function knobRange(page: PageId, knob: number, state: StoreState): EncoderRange 
       if (knob === 2) return { value: state.edit.feedback, min: 0, max: 7 };
       return { value: state.edit.transpose, min: -24, max: 24 };
     }
-    case 'KIT':
-      // S17 wires the KIT knob ranges.
-      return { value: state.kit.padIndex, min: KIT_PAD_MIN, max: KIT_PAD_MAX };
+    case 'KIT': {
+      if (knob === 0) {
+        const index = DRUM_KITS.findIndex(
+          (kit) => kit.id === state.kit.activeKitId,
+        );
+        return {
+          value: index < 0 ? 0 : index,
+          min: 0,
+          max: DRUM_KITS.length - 1,
+        };
+      }
+      if (knob === 1) {
+        return { value: state.kit.on ? 1 : 0, min: 0, max: 1 };
+      }
+      if (knob === 2) {
+        return { value: state.kit.padIndex, min: KIT_PAD_MIN, max: KIT_PAD_MAX };
+      }
+      return { value: 0, min: 0, max: 0 };
+    }
   }
 }
 

@@ -33,6 +33,9 @@ export function Device({
   onOctaveShift,
   onTogglePlay,
 }: DeviceProps) {
+  const recordingNames = Object.fromEntries(
+    state.recordings.map((recording) => [recording.id, recording.name]),
+  );
   return (
     <div className="fm1-device">
       <Lcd
@@ -52,6 +55,8 @@ export function Device({
         onNoteOff={onNoteOff}
         octave={octave}
         heldNotes={heldNotes}
+        kit={{ ...state.kit, recordingNames }}
+        onSelectPad={(padIndex) => dispatch({ type: 'selectPad', padIndex })}
       />
     </div>
   );
