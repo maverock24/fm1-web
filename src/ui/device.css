@@ -50,7 +50,9 @@
  *     .fm1-encoder-label   encoder caption
  *
  * Contrast: LCD foreground #e8f5e9 on #0d1a12, muted #a8d5b5 on #0d1a12,
- * badge #ffe28a on #0d1a12 all clear 4.5:1.
+ * badge #ffe28a on #0d1a12 all clear 4.5:1. Black key border #5a7a6a on the
+ * page background #101418 is 3.90:1 (and 3.98:1 against the #e8ece9 white
+ * key), clearing the 3:1 non-text guideline for control boundaries.
  */
 
 *,
@@ -245,6 +247,8 @@ body {
   flex: none;
   height: 60%;
   background: #1c2420;
+  /* 3.90:1 against #101418 page background, 3.98:1 against white keys. */
+  border: 1px solid #5a7a6a;
   z-index: 1;
 }
 

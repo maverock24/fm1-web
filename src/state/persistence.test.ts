@@ -86,6 +86,10 @@ const EXPECTED_EDIT_DEFAULT: Patch = {
   ],
 };
 
+function restBank(): { note: null; velocity: number }[] {
+  return Array.from({ length: 16 }, () => ({ note: null, velocity: 100 }));
+}
+
 const EXPECTED_SETTINGS_DEFAULT = {
   midiChannel: 'all',
   effectChannel: 2,
@@ -94,7 +98,7 @@ const EXPECTED_SETTINGS_DEFAULT = {
   arp: { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false },
   seq: {
     bank: 0,
-    steps: Array.from({ length: 16 }, () => ({ note: null, velocity: 100 })),
+    banks: [restBank(), restBank()],
   },
 };
 
@@ -190,9 +194,13 @@ describe('persistence: round-trip', () => {
     expect(loaded.state.settings?.arp.mode).toBe('upDown');
     expect(loaded.state.settings?.arp.swing).toBe(true);
     expect(loaded.state.settings?.seq.bank).toBe(1);
-    expect(loaded.state.settings?.seq.steps[2]).toEqual({
+    expect(loaded.state.settings?.seq.banks[0][2]).toEqual({
       note: 60,
       velocity: 90,
+    });
+    expect(loaded.state.settings?.seq.banks[1][2]).toEqual({
+      note: null,
+      velocity: 100,
     });
     expect(loaded.state.effects?.filter).toEqual({
       on: true,
@@ -533,10 +541,13 @@ describe('persistence: clamping on load', () => {
       arp: { mode: 'off', octave: 4, gate: 100, tempo: 600, swing: false },
       seq: {
         bank: 1,
-        steps: [
-          { note: 127, velocity: 127 },
-          { note: null, velocity: 1 },
-          ...Array.from({ length: 14 }, () => ({ note: null, velocity: 100 })),
+        banks: [
+          restBank(),
+          [
+            { note: 127, velocity: 127 },
+            { note: null, velocity: 1 },
+            ...Array.from({ length: 14 }, () => ({ note: null, velocity: 100 })),
+          ],
         ],
       },
     });
@@ -571,7 +582,7 @@ describe('persistence: clamping on load', () => {
       arp: { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false },
       seq: {
         bank: 0,
-        steps: Array.from({ length: 16 }, () => ({ note: null, velocity: 100 })),
+        banks: [restBank(), restBank()],
       },
     });
   });

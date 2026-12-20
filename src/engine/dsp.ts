@@ -8,7 +8,7 @@ import type { VoiceSnapshot } from './allocator.ts';
 import { Arpeggiator } from './arp.ts';
 import type { ArpConfig, ArpEvent } from './arp.ts';
 import { EffectsChain } from './effects.ts';
-import { SEQ_STEPS, Sequencer } from './seq.ts';
+import { SEQ_BANKS, SEQ_STEPS, Sequencer } from './seq.ts';
 import type { SeqEvent } from './seq.ts';
 import type {
   ArpPatch,
@@ -35,9 +35,9 @@ function toArpConfig(patch: ArpPatch): ArpConfig {
 
 function seqConfigOf(patch: SeqPatch): {
   bank: number;
-  steps: SeqPatch['steps'];
+  banks: SeqPatch['banks'];
 } {
-  return { bank: patch.bank, steps: patch.steps };
+  return { bank: patch.bank, banks: patch.banks };
 }
 
 function sanitizeSampleRate(sampleRate: number): number {
@@ -168,7 +168,7 @@ export class Kernel {
       let len = next - frame;
       if (len > count - pos) len = count - pos;
       if (len < 1) len = 1;
-      const segment = this.allocator.render(len);
+      const segment = this.allocator.render(len, frame);
       for (let i = 0; i < len; i++) {
         mono[pos + i] = segment[i];
       }
@@ -264,11 +264,15 @@ export class Kernel {
   }
 
   private applySeqPatch(patch: SeqPatch): void {
-    this.seq.setBank(patch.bank);
-    for (let i = 0; i < SEQ_STEPS; i++) {
-      const step = patch.steps[i];
-      if (step) this.seq.setStep(i, step.note, step.velocity);
-      else this.seq.setStep(i, null);
+    for (let b = 0; b < SEQ_BANKS; b++) {
+      this.seq.setBank(b);
+      const steps = patch.banks[b];
+      for (let i = 0; i < SEQ_STEPS; i++) {
+        const step = steps?.[i];
+        if (step) this.seq.setStep(i, step.note, step.velocity);
+        else this.seq.setStep(i, null);
+      }
     }
+    this.seq.setBank(patch.bank);
   }
 }

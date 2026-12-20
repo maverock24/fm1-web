@@ -30,6 +30,8 @@ export interface SeqConfig {
   bank?: number;
   /** Up to 16 steps for the initial bank; missing entries are rests. */
   steps?: readonly SeqStep[];
+  /** Two banks of up to 16 steps each; missing entries are rests. */
+  banks?: readonly (readonly SeqStep[])[];
   /** Tempo in BPM (one step is a sixteenth note). Default 120. */
   tempo?: number;
   /** Gate percentage, 0..100. Default 50. */
@@ -117,12 +119,23 @@ export class Sequencer {
     this.recordMode = Boolean(config.record);
     this.bankIndex = clampInt(config.bank ?? 0, 0, SEQ_BANKS - 1, 0);
     this.banks = [emptyBank(), emptyBank()];
-    if (config.steps) {
-      const count = Math.min(config.steps.length, SEQ_STEPS);
-      for (let i = 0; i < count; i++) {
-        const step = config.steps[i];
-        if (step) this.banks[this.bankIndex][i] = normalizeStep(step);
+    if (config.banks) {
+      for (let b = 0; b < SEQ_BANKS; b++) {
+        this.loadBank(this.banks[b], config.banks[b]);
       }
+    }
+    if (config.steps) this.loadBank(this.banks[this.bankIndex], config.steps);
+  }
+
+  private loadBank(
+    target: SeqStep[],
+    source: readonly SeqStep[] | undefined,
+  ): void {
+    if (!source) return;
+    const count = Math.min(source.length, SEQ_STEPS);
+    for (let i = 0; i < count; i++) {
+      const step = source[i];
+      if (step) target[i] = normalizeStep(step);
     }
   }
 

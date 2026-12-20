@@ -166,10 +166,12 @@ export interface SeqStep {
   velocity: number;
 }
 
-/** Sequencer pattern stub: steps is always 16 entries. */
+/** Sequencer pattern: two banks of 16 steps plus the active bank index. */
 export interface SeqPatch {
+  /** Active bank, 0 or 1. */
   bank: number;
-  steps: SeqStep[];
+  /** Two banks of sixteen steps each; banks[0] is bank 1, banks[1] is bank 2. */
+  banks: [SeqStep[], SeqStep[]];
 }
 
 /**

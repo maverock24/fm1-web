@@ -3,9 +3,10 @@ import {
   MessageQueue,
   isAckMessage,
   isSyncMessage,
+  isVoicesMessage,
   syncReply,
 } from './protocol.ts';
-import type { WorkletMessage } from './protocol.ts';
+import type { VoicesMessage, WorkletMessage } from './protocol.ts';
 
 describe('MessageQueue', () => {
   it('sorts messages by frame', () => {
@@ -115,6 +116,28 @@ describe('MessageQueue', () => {
 
     queue.push({ type: 'noteOn', note: 60, velocity: 100, frame: 0 }, 0);
     queue.push(sync, 0);
+    const due = queue.drain(0, 128);
+    expect(due).toHaveLength(1);
+    expect(due[0].message.type).toBe('noteOn');
+  });
+
+  it('recognises voice-count reports and keeps them out of the kernel queue', () => {
+    const voices: VoicesMessage = { type: 'voices', count: 3 };
+    expect(isVoicesMessage(voices)).toBe(true);
+    expect(isVoicesMessage({ type: 'voices', count: 0 })).toBe(true);
+    expect(isVoicesMessage({ type: 'voices' })).toBe(false);
+    expect(isVoicesMessage({ type: 'voices', count: -1 })).toBe(false);
+    expect(isVoicesMessage({ type: 'voices', count: 1.5 })).toBe(false);
+    expect(isVoicesMessage({ type: 'ack', id: 1 })).toBe(false);
+    expect(isVoicesMessage(null)).toBe(false);
+
+    const queue = new MessageQueue();
+    queue.push({ type: 'voices', count: 2, frame: 0 }, 0);
+    queue.push({ type: 'voices', count: 3 });
+    expect(queue.length).toBe(0);
+    expect(queue.drain(0, 128)).toEqual([]);
+
+    queue.push({ type: 'noteOn', note: 60, velocity: 100, frame: 0 }, 0);
     const due = queue.drain(0, 128);
     expect(due).toHaveLength(1);
     expect(due[0].message.type).toBe('noteOn');

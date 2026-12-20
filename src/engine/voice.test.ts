@@ -235,6 +235,92 @@ describe('Voice LFO and pitch envelope', () => {
   });
 });
 
+function levelTestPatch(keyScaling: number): Patch {
+  const p = defaultPatch();
+  p.feedback = 0;
+  p.algorithm = 0;
+  p.opEnableMask = 1 << 5;
+  p.operators[5] = { ...fastOperatorPatch(p.operators[5], 1), keyScaling };
+  return p;
+}
+
+function lfoSyncPatch(sync: boolean): Patch {
+  const p = defaultPatch();
+  p.feedback = 0;
+  p.algorithm = 0;
+  p.opEnableMask = 1 << 5;
+  p.operators[5] = {
+    ...fastOperatorPatch(p.operators[5], 1),
+    // Fixed 100 Hz carrier: period 480 samples at 48 kHz, so a 480-frame
+    // offset leaves the oscillator phase identical.
+    mode: 'fixed',
+    coarse: 2,
+    fine: 0,
+  };
+  p.lfo = {
+    speed: 99,
+    delay: 0,
+    pmd: 0,
+    amd: 99,
+    waveform: 3,
+    sync,
+    keySync: true,
+  };
+  return p;
+}
+
+describe('Voice keyboard level scaling', () => {
+  it('keyscaling 99 cuts notes far from C3 by 40 dB and leaves C3 alone', () => {
+    const plain = levelTestPatch(0);
+    const scaled = levelTestPatch(99);
+
+    const atC3 =
+      rms(renderVoice(scaled, 48, 127, SR, FRAMES)) /
+      rms(renderVoice(plain, 48, 127, SR, FRAMES));
+    expect(atC3).toBeGreaterThan(0.999);
+    expect(atC3).toBeLessThan(1.001);
+
+    // Two octaves above C3 (MIDI 72): keyScaling 99 is -40 dB = 0.01 amplitude.
+    const far =
+      rms(renderVoice(scaled, 72, 127, SR, FRAMES)) /
+      rms(renderVoice(plain, 72, 127, SR, FRAMES));
+    expect(far).toBeGreaterThan(0.008);
+    expect(far).toBeLessThan(0.012);
+  });
+});
+
+describe('Voice LFO sync', () => {
+  it('shares one LFO phase across notes started at different frames when sync is true', () => {
+    const patch = lfoSyncPatch(true);
+    const a = new Voice(patch, 69, 127, SR);
+    const b = new Voice(patch, 69, 127, SR);
+    const frames = 1500;
+    const offset = 480;
+    const outA = a.render(frames, 0);
+    const outB = b.render(frames, offset);
+    // Same absolute frame = same oscillator phase and shared LFO phase, so the
+    // two voices produce identical samples over the overlap.
+    for (let i = 200; i < frames - offset; i++) {
+      expect(Math.abs(outA[offset + i] - outB[i])).toBeLessThan(1e-6);
+    }
+  });
+
+  it('gives each voice its own LFO phase from note-on when sync is false', () => {
+    const patch = lfoSyncPatch(false);
+    const a = new Voice(patch, 69, 127, SR);
+    const b = new Voice(patch, 69, 127, SR);
+    const frames = 1500;
+    const offset = 480; // half of the 960-frame 50 Hz LFO period
+    const outA = a.render(frames, 0);
+    const outB = b.render(frames, offset);
+    // At the same absolute frames the first voice has LFO -1 (amp 1.5) while
+    // the second, started 480 frames later, has LFO +1 (amp 0.5): ratio 3.
+    for (let i = 200; i < 480; i++) {
+      expect(Math.abs(outA[offset + i] - 3 * outB[i])).toBeLessThan(1e-6);
+    }
+  });
+});
+
 describe('Voice fast patch render', () => {
   it('renders an envelope-optional fast patch correctly', () => {
     const patch = sixCarrierPatch([1, 2, 3, 4, 5, 6]);

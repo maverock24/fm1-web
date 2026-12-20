@@ -407,11 +407,14 @@ describe('Lcd SEQ page', () => {
         ...base.settings,
         seq: {
           bank: 1,
-          steps: base.settings.seq.steps.map((step, index) =>
-            index < notes.length
-              ? { note: notes[index] ?? null, velocity: 100 }
-              : step,
-          ),
+          banks: [
+            base.settings.seq.banks[0],
+            base.settings.seq.banks[1].map((step, index) =>
+              index < notes.length
+                ? { note: notes[index] ?? null, velocity: 100 }
+                : step,
+            ),
+          ],
         },
       },
       transport: { playing: true, recording: true, cursor: 3, bank: 1 },

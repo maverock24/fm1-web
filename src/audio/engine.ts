@@ -3,7 +3,7 @@
 // The realtime context is built only inside start(), called from a gesture.
 
 import workletUrl from '../engine/worklet.ts?worker&url';
-import { isAckMessage } from '../engine/protocol.ts';
+import { isAckMessage, isVoicesMessage } from '../engine/protocol.ts';
 import type { WorkletMessage } from '../engine/protocol.ts';
 import type {
   ArpPatch,
@@ -27,6 +27,8 @@ export interface OfflineRender {
 export interface Engine {
   start(): Promise<void>;
   send(message: WorkletMessage): void;
+  /** Subscribe to the engine's active-voice count; returns an unsubscribe. */
+  onVoices(listener: (count: number) => void): () => void;
   noteOn(note: number, velocity: number): void;
   noteOff(note: number): void;
   setPatch(patch: Patch): void;
@@ -122,9 +124,17 @@ export function createEngine(): Engine {
   let node: AudioWorkletNode | null = null;
   let started: Promise<void> | null = null;
   let loadedModuleUrl: string | null = null;
+  const voiceListeners = new Set<(count: number) => void>();
 
   const send = (message: WorkletMessage): void => {
     node?.port.postMessage(message);
+  };
+
+  const onVoices = (listener: (count: number) => void): (() => void) => {
+    voiceListeners.add(listener);
+    return () => {
+      voiceListeners.delete(listener);
+    };
   };
 
   const start = (): Promise<void> => {
@@ -141,6 +151,11 @@ export function createEngine(): Engine {
         PROCESSOR_NAME,
         nodeOptions(),
       );
+      workletNode.port.onmessage = (event: MessageEvent) => {
+        const data: unknown = event.data;
+        if (!isVoicesMessage(data)) return;
+        for (const listener of voiceListeners) listener(data.count);
+      };
       workletNode.connect(audioContext.destination);
       node = workletNode;
     })();
@@ -163,6 +178,7 @@ export function createEngine(): Engine {
   return {
     start,
     send,
+    onVoices,
     noteOn: (note, velocity) => send({ type: 'noteOn', note, velocity }),
     noteOff: (note) => send({ type: 'noteOff', note }),
     setPatch: (patch) => send({ type: 'patch', patch }),

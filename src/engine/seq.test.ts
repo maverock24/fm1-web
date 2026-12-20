@@ -128,6 +128,45 @@ describe('Sequencer', () => {
     expect(ons(events)).toEqual([67]);
   });
 
+  it('loads distinct banks, edits bank 2 step 0 and plays the other bank after switching', () => {
+    const bankA = restedSteps();
+    bankA[0] = { note: 60, velocity: 100 };
+    const bankB = restedSteps();
+    bankB[0] = { note: 62, velocity: 100 };
+    const seq = new Sequencer(
+      { tempo: 120, bank: 1, banks: [bankA, bankB] },
+      SR,
+      0,
+    );
+    expect(seq.bank).toBe(1);
+    expect(seq.getSteps(0)[0]).toEqual({ note: 60, velocity: 100 });
+    expect(seq.getSteps(1)[0]).toEqual({ note: 62, velocity: 100 });
+
+    // Edit step 0 in bank 2; bank 1 keeps its own step 0 (C4).
+    expect(seq.setStep(0, 67, 90)).toBe(true);
+    expect(seq.getSteps(1)[0]).toEqual({ note: 67, velocity: 90 });
+    expect(seq.getSteps(0)[0]).toEqual({ note: 60, velocity: 100 });
+
+    // Play bank 2: frames follow the edited note (G4).
+    seq.start(0);
+    expect(ons(seq.advanceUntil(6000 - 1))).toEqual([67]);
+    seq.stop(0);
+    seq.setCursor(0);
+
+    // Switch to bank 1: rendering plays C4, not the bank 2 edit.
+    seq.setBank(0);
+    seq.start(60000);
+    const bankAEvents = seq.advanceUntil(60000 + 6000 - 1);
+    expect(ons(bankAEvents)).toEqual([60]);
+    expect(bankAEvents[0]).toEqual({
+      frame: 60000,
+      note: 60,
+      velocity: 100,
+      on: true,
+    });
+    expect(bankAEvents.some((e) => e.note === 67)).toBe(false);
+  });
+
   it('emits no more events after stop()', () => {
     const seq = new Sequencer({ tempo: 120, steps: cMajorSteps() }, SR, 0);
     seq.start(0);

@@ -53,6 +53,8 @@ export class Allocator {
   private sustainDown = false;
   private pitchBendSemitones = 0;
   private modWheelScale = 1;
+  /** Frame counter used when render() is called without an absolute start. */
+  private renderFrame = 0;
 
   constructor(patch: Patch, sampleRate: number) {
     this.patch = patch;
@@ -213,9 +215,18 @@ export class Allocator {
     return out;
   }
 
-  /** Render all active voices, summing them into one mono buffer. */
-  render(frames: number): Float32Array {
+  /**
+   * Render all active voices, summing them into one mono buffer. `startFrame`
+   * is the absolute engine frame of sample 0; when omitted the allocator's own
+   * counter is used. Every voice receives the same absolute frames so sync
+   * LFOs share one phase.
+   */
+  render(frames: number, startFrame?: number): Float32Array {
     const mixed = new Float32Array(frames);
+    const start =
+      typeof startFrame === 'number' && Number.isFinite(startFrame)
+        ? Math.floor(startFrame)
+        : this.renderFrame;
     for (let i = 0; i < MAX_VOICES; i++) {
       const slot = this.slots[i];
       if (slot.voice === null) continue;
@@ -223,12 +234,13 @@ export class Allocator {
         this.slots[i] = emptySlot();
         continue;
       }
-      const buf = slot.voice.render(frames);
+      const buf = slot.voice.render(frames, start);
       for (let n = 0; n < frames; n++) {
         mixed[n] += buf[n];
       }
       if (!slot.voice.active) this.slots[i] = emptySlot();
     }
+    this.renderFrame = start + frames;
     return mixed;
   }
 }

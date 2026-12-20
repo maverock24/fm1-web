@@ -7,7 +7,7 @@ import { Kernel } from './dsp.ts';
 import { defaultPatch } from './patch.ts';
 import { MessageQueue, syncReply } from './protocol.ts';
 import type { QueuedMessage } from './protocol.ts';
-import type { ArpPatch, EffectsPatch, SeqPatch } from './types.ts';
+import type { ArpPatch, EffectsPatch, SeqPatch, SeqStep } from './types.ts';
 
 const BLOCK_SIZE = 128;
 const REST_VELOCITY = 100;
@@ -27,14 +27,15 @@ function offArp(): ArpPatch {
   return { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false };
 }
 
+function restBank(): SeqStep[] {
+  return Array.from({ length: 16 }, () => ({
+    note: null,
+    velocity: REST_VELOCITY,
+  }));
+}
+
 function restSeq(): SeqPatch {
-  return {
-    bank: 0,
-    steps: Array.from({ length: 16 }, () => ({
-      note: null,
-      velocity: REST_VELOCITY,
-    })),
-  };
+  return { bank: 0, banks: [restBank(), restBank()] };
 }
 
 function applyMessage(kernel: Kernel, item: QueuedMessage): void {
@@ -97,6 +98,7 @@ class Fm1Processor extends AudioWorkletProcessor {
   private readonly kernel: Kernel;
   private readonly queue = new MessageQueue();
   private frame = 0;
+  private lastVoiceCount = -1;
 
   constructor() {
     super();
@@ -132,6 +134,13 @@ class Fm1Processor extends AudioWorkletProcessor {
     for (const item of due) applyMessage(this.kernel, item);
     this.kernel.renderInto(left, right, blockLength, this.frame);
     this.frame += blockLength;
+    // Report the engine's own active-voice count back to the main thread at
+    // most once per render block, and only when it changed.
+    const voiceCount = this.kernel.getVoices().length;
+    if (voiceCount !== this.lastVoiceCount) {
+      this.lastVoiceCount = voiceCount;
+      this.port.postMessage({ type: 'voices', count: voiceCount });
+    }
     return true;
   }
 }

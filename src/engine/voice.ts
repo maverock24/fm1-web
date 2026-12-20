@@ -16,6 +16,10 @@ const PITCH_ENV_RANGE_SEMITONES = 12;
 const LFO_PITCH_RANGE_SEMITONES = 2;
 /** LFO amplitude modulation depth at AMD 99 and LFO value +1. */
 const LFO_AMP_DEPTH = 0.5;
+/** Keyboard level scaling breakpoint: C3 (MIDI 48). */
+export const KEY_SCALING_BREAKPOINT = 48;
+/** Semitone distance from C3 at which keyScaling 99 reaches its full cut. */
+export const KEY_SCALING_FULL_DISTANCE = 24;
 
 function clampInt(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -42,6 +46,25 @@ export function scaledEgRate(rate: number, krs: number, note: number): number {
   return clampInt(rate + offset, 0, 99);
 }
 
+/**
+ * Keyboard level scaling 0..99: an amplitude multiplier applied to the
+ * operator output level for the distance of `note` from C3 (MIDI 48). The
+ * output level scale is 40 dB over 0..99 (see operator.ts), so keyScaling
+ * lowers the effective output level by keyScaling * d / 24 level units, where
+ * d = min(|note - 48|, 24): gain = 10^(-2 * cut / 99), which is 1 at C3 and
+ * 10^-2 (-40 dB) for keyScaling 99 at two octaves or further from C3.
+ */
+export function keyScaleGain(keyScaling: number, note: number): number {
+  const ks = clampInt(keyScaling, 0, 99);
+  if (ks === 0) return 1;
+  const distance = Math.min(
+    KEY_SCALING_FULL_DISTANCE,
+    Math.abs(note - KEY_SCALING_BREAKPOINT),
+  );
+  const levelCut = (ks * distance) / KEY_SCALING_FULL_DISTANCE;
+  return Math.pow(10, (-2 * levelCut) / 99);
+}
+
 export class Voice {
   readonly note: number;
   readonly velocity: number;
@@ -52,6 +75,7 @@ export class Voice {
   private egs: Eg[];
   private enabled: boolean[];
   private ampScale: number[];
+  private keyScale: number[];
   private ratioOps: boolean[];
   private baseHz: number;
   private pitchEnv: Eg | null;
@@ -61,6 +85,8 @@ export class Voice {
   private modWheelScale = 1;
   private released = false;
   private done = false;
+  /** Sample frame used when nextSample() is called without an explicit frame. */
+  private localFrame = 0;
 
   constructor(
     patch: Patch,
@@ -78,6 +104,7 @@ export class Voice {
     this.egs = [];
     this.enabled = [];
     this.ampScale = [];
+    this.keyScale = [];
     this.ratioOps = [];
     this.pitchEnv = null;
     this.lfo = null;
@@ -118,6 +145,7 @@ export class Voice {
       ];
       const enabled = ((patch.opEnableMask >> k) & 1) === 1;
       const ampScale = velocityScale(this.velocity, opPatch.velSens);
+      const keyScale = keyScaleGain(opPatch.keyScaling, this.note);
 
       if (initial) {
         const op = new Operator(opPatch, this.sampleRate, feedback);
@@ -129,6 +157,7 @@ export class Voice {
         this.egs.push(eg);
         this.enabled.push(enabled);
         this.ampScale.push(ampScale);
+        this.keyScale.push(keyScale);
       } else {
         const op = this.operators[k];
         op.setConfig(opPatch);
@@ -138,6 +167,7 @@ export class Voice {
         this.egs[k].setConfig(rates, levels);
         this.enabled[k] = enabled;
         this.ampScale[k] = ampScale;
+        this.keyScale[k] = keyScale;
       }
     }
     // Operator baseHz was reset to the unmodulated note above; let the next
@@ -225,7 +255,14 @@ export class Voice {
    * through bus 1 and bus 2 with msfa add/overwrite semantics; carriers add
    * into the output.
    */
-  nextSample(): number {
+  nextSample(frame?: number): number {
+    const atFrame =
+      typeof frame === 'number' && Number.isFinite(frame)
+        ? Math.floor(frame)
+        : this.localFrame;
+    if (typeof frame !== 'number' || !Number.isFinite(frame)) {
+      this.localFrame += 1;
+    }
     if (!this.active) return 0;
 
     let pitchSemitones = this.pitchBendSemitones;
@@ -235,7 +272,7 @@ export class Voice {
     }
     let ampMod = 0;
     if (this.lfo !== null) {
-      this.lfo.nextSample();
+      this.lfo.nextSample(atFrame);
       pitchSemitones +=
         this.lfo.pitchModulation *
         LFO_PITCH_RANGE_SEMITONES *
@@ -283,7 +320,8 @@ export class Voice {
       let sample = 0;
       if (level > 0) {
         const raw = this.operators[k].nextSample(mod);
-        sample = raw * level * this.ampScale[k] * ampFactor;
+        sample =
+          raw * level * this.ampScale[k] * this.keyScale[k] * ampFactor;
         if (sample === 0) sample = 0;
       }
 
@@ -311,11 +349,23 @@ export class Voice {
     return output === 0 ? 0 : output;
   }
 
-  /** Render `frames` samples of this voice into a mono Float32Array. */
-  render(frames: number): Float32Array {
+  /**
+   * Render `frames` samples of this voice into a mono Float32Array. When
+   * `startFrame` is given, the samples are produced at those absolute engine
+   * frames (so sync LFOs share one phase); otherwise the voice's own frame
+   * counter advances from 0.
+   */
+  render(frames: number, startFrame?: number): Float32Array {
     const out = new Float32Array(frames);
-    for (let i = 0; i < frames; i++) {
-      out[i] = this.nextSample();
+    if (typeof startFrame === 'number' && Number.isFinite(startFrame)) {
+      const start = Math.floor(startFrame);
+      for (let i = 0; i < frames; i++) {
+        out[i] = this.nextSample(start + i);
+      }
+    } else {
+      for (let i = 0; i < frames; i++) {
+        out[i] = this.nextSample();
+      }
     }
     return out;
   }

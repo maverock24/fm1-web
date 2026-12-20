@@ -33,11 +33,10 @@
 //   PRESETS   KNOB1 preset slot 0..127 (selects and loads), KNOB2 feedback,
 //             KNOB3 transpose, KNOB4 master level
 
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import type {
   KeyboardEvent as ReactKeyboardEvent,
   PointerEvent as ReactPointerEvent,
-  WheelEvent as ReactWheelEvent,
 } from 'react';
 import { ARP_MODES } from '../engine/arp.ts';
 import { SEQ_STEPS } from '../engine/seq.ts';
@@ -424,7 +423,8 @@ function knobAction(
     }
     case 'SEQ': {
       const cursor = state.transport.cursor;
-      const step = state.settings.seq.steps[cursor];
+      const bank = state.settings.seq.bank === 0 ? 0 : 1;
+      const step = state.settings.seq.banks[bank][cursor];
       if (knob === 0) {
         return {
           type: 'setSeqBank',
@@ -498,15 +498,165 @@ function knobAction(
   }
 }
 
+interface EncoderRange {
+  value: number;
+  min: number;
+  max: number;
+}
+
+/** Current value and limits of one per-page KNOB, for the slider ARIA state. */
+function knobRange(page: PageId, knob: number, state: StoreState): EncoderRange {
+  const op = state.edit.operators[state.selectedOperator];
+  switch (page) {
+    case 'HOME':
+      if (knob === 0) {
+        return {
+          value: state.settings.masterLevel,
+          min: MASTER_LEVEL_MIN,
+          max: MASTER_LEVEL_MAX,
+        };
+      }
+      if (knob === 1) return { value: state.edit.feedback, min: 0, max: 7 };
+      if (knob === 2) return { value: state.edit.transpose, min: -24, max: 24 };
+      return { value: state.selectedOperator, min: 0, max: OPERATOR_COUNT - 1 };
+    case 'ALGORITHM':
+      if (knob === 0) return { value: state.edit.algorithm, min: 0, max: 31 };
+      if (knob === 1) return { value: state.edit.feedback, min: 0, max: 7 };
+      if (knob === 2) {
+        return { value: state.selectedOperator, min: 0, max: OPERATOR_COUNT - 1 };
+      }
+      return { value: op.outputLevel, min: 0, max: 99 };
+    case 'ENV':
+      if (knob === 0) return { value: op.r1, min: 0, max: 99 };
+      if (knob === 1) return { value: op.l1, min: 0, max: 99 };
+      if (knob === 2) return { value: op.r4, min: 0, max: 99 };
+      return { value: op.l4, min: 0, max: 99 };
+    case 'LFO': {
+      const lfo = state.edit.lfo;
+      if (knob === 0) return { value: lfo.speed, min: 0, max: 99 };
+      if (knob === 1) return { value: lfo.delay, min: 0, max: 99 };
+      if (knob === 2) return { value: lfo.pmd, min: 0, max: 99 };
+      return { value: lfo.amd, min: 0, max: 99 };
+    }
+    case 'FX':
+      if (knob === 0) {
+        return {
+          value: state.effects.filter.cutoff,
+          min: EFFECT_CUTOFF_MIN,
+          max: EFFECT_CUTOFF_MAX,
+        };
+      }
+      if (knob === 1) {
+        return {
+          value: state.effects.reverb.mix,
+          min: EFFECT_PARAM_MIN,
+          max: EFFECT_PARAM_MAX,
+        };
+      }
+      if (knob === 2) {
+        return {
+          value: state.effects.delay.mix,
+          min: EFFECT_PARAM_MIN,
+          max: EFFECT_PARAM_MAX,
+        };
+      }
+      return {
+        value: state.effects.distortion.gain,
+        min: EFFECT_PARAM_MIN,
+        max: EFFECT_PARAM_MAX,
+      };
+    case 'GLO':
+      if (knob === 0) {
+        return {
+          value: state.settings.masterLevel,
+          min: MASTER_LEVEL_MIN,
+          max: MASTER_LEVEL_MAX,
+        };
+      }
+      if (knob === 1) return { value: state.edit.transpose, min: -24, max: 24 };
+      if (knob === 2) {
+        return {
+          value: state.settings.effectChannel,
+          min: CHANNEL_MIN,
+          max: CHANNEL_MAX,
+        };
+      }
+      return {
+        value: state.settings.pitchBendRange,
+        min: PITCH_BEND_RANGE_MIN,
+        max: PITCH_BEND_RANGE_MAX,
+      };
+    case 'ARP': {
+      const arp = state.settings.arp;
+      if (knob === 0) {
+        const index = ARP_MODES.indexOf(arp.mode);
+        return {
+          value: index < 0 ? 0 : index,
+          min: 0,
+          max: ARP_MODES.length - 1,
+        };
+      }
+      if (knob === 1) {
+        return {
+          value: arp.octave,
+          min: ARP_OCTAVE_MIN,
+          max: ARP_OCTAVE_MAX,
+        };
+      }
+      if (knob === 2) {
+        return { value: arp.gate, min: ARP_GATE_MIN, max: ARP_GATE_MAX };
+      }
+      return { value: arp.tempo, min: ARP_TEMPO_MIN, max: ARP_TEMPO_MAX };
+    }
+    case 'SEQ': {
+      const bank = state.settings.seq.bank === 0 ? 0 : 1;
+      const cursor = state.transport.cursor;
+      const step = state.settings.seq.banks[bank][cursor];
+      if (knob === 0) {
+        return { value: bank, min: SEQ_BANK_MIN, max: SEQ_BANK_MAX };
+      }
+      if (knob === 1) return { value: cursor, min: 0, max: SEQ_STEPS - 1 };
+      if (knob === 2) {
+        return {
+          value: step.note === null ? SEQ_NOTE_MIN - 1 : step.note,
+          min: SEQ_NOTE_MIN - 1,
+          max: SEQ_NOTE_MAX,
+        };
+      }
+      return {
+        value: step.velocity,
+        min: SEQ_VELOCITY_MIN,
+        max: SEQ_VELOCITY_MAX,
+      };
+    }
+    case 'PRESETS':
+      if (knob === 0) {
+        return {
+          value: state.selectedSlot,
+          min: 0,
+          max: PRESET_SLOT_COUNT - 1,
+        };
+      }
+      if (knob === 1) return { value: state.edit.feedback, min: 0, max: 7 };
+      if (knob === 2) return { value: state.edit.transpose, min: -24, max: 24 };
+      return {
+        value: state.settings.masterLevel,
+        min: MASTER_LEVEL_MIN,
+        max: MASTER_LEVEL_MAX,
+      };
+  }
+}
+
 const DRAG_STEP_PX = 6;
 
-interface EncoderProps {
+interface EncoderProps extends EncoderRange {
   label: EncoderLabel;
   onStep: (delta: number) => void;
   onClick: () => void;
 }
 
-function Encoder({ label, onStep, onClick }: EncoderProps) {
+function Encoder({ label, value, min, max, onStep, onClick }: EncoderProps) {
+  const dialRef = useRef<HTMLButtonElement>(null);
   const dragRef = useRef<{
     pointerId: number;
     lastY: number;
@@ -575,25 +725,38 @@ function Encoder({ label, onStep, onClick }: EncoderProps) {
     }
   };
 
-  const handleWheel = (event: ReactWheelEvent<HTMLButtonElement>): void => {
-    if (event.deltaY < 0) onStep(1);
-    else if (event.deltaY > 0) onStep(-1);
-  };
+  // Native non-passive listener so preventDefault() stops the page scrolling
+  // while the pointer is over an encoder; React's onWheel is passive.
+  useEffect(() => {
+    const dial = dialRef.current;
+    if (dial === null) return;
+    const handleWheel = (event: WheelEvent): void => {
+      event.preventDefault();
+      if (event.deltaY < 0) onStep(1);
+      else if (event.deltaY > 0) onStep(-1);
+    };
+    dial.addEventListener('wheel', handleWheel, { passive: false });
+    return () => dial.removeEventListener('wheel', handleWheel);
+  }, [onStep]);
 
   return (
     <div className="fm1-encoder">
       <button
+        ref={dialRef}
         type="button"
+        role="slider"
         className="fm1-encoder-dial"
         data-control={label}
         aria-label={label}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        aria-valuenow={value}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onClick={handleClick}
         onKeyDown={handleKeyDown}
-        onWheel={handleWheel}
       />
       <span className="fm1-encoder-label" aria-hidden="true">
         {label}
@@ -710,11 +873,17 @@ export function Controls({
       <div className="fm1-encoders">
         <Encoder
           label="SELECT"
+          value={Math.max(0, PAGES.indexOf(state.page))}
+          min={0}
+          max={PAGES.length - 1}
           onStep={stepPage}
           onClick={() => stepPage(1)}
         />
         <Encoder
           label="ALGORITHM"
+          value={state.edit.algorithm}
+          min={0}
+          max={31}
           onStep={stepAlgorithm}
           onClick={() => {
             dispatch({ type: 'setPage', page: 'ALGORITHM' });
@@ -723,26 +892,33 @@ export function Controls({
         />
         <Encoder
           label="KNOB1"
+          {...knobRange(state.page, 0, state)}
           onStep={(delta) => stepKnob(0, delta)}
           onClick={() => stepKnob(0, 1)}
         />
         <Encoder
           label="KNOB2"
+          {...knobRange(state.page, 1, state)}
           onStep={(delta) => stepKnob(1, delta)}
           onClick={() => stepKnob(1, 1)}
         />
         <Encoder
           label="KNOB3"
+          {...knobRange(state.page, 2, state)}
           onStep={(delta) => stepKnob(2, delta)}
           onClick={() => stepKnob(2, 1)}
         />
         <Encoder
           label="KNOB4"
+          {...knobRange(state.page, 3, state)}
           onStep={(delta) => stepKnob(3, delta)}
           onClick={() => stepKnob(3, 1)}
         />
         <Encoder
           label="PRESETS"
+          value={state.selectedSlot}
+          min={0}
+          max={PRESET_SLOT_COUNT - 1}
           onStep={stepPreset}
           onClick={() => {
             dispatch({ type: 'setPage', page: 'PRESETS' });

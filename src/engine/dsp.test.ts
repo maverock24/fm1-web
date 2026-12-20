@@ -38,14 +38,15 @@ function offArp(): ArpPatch {
   return { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false };
 }
 
+function restBank(): SeqStep[] {
+  return Array.from({ length: 16 }, () => ({
+    note: null,
+    velocity: 100,
+  }));
+}
+
 function restSeq(): SeqPatch {
-  return {
-    bank: 0,
-    steps: Array.from({ length: 16 }, () => ({
-      note: null,
-      velocity: 100,
-    })),
-  };
+  return { bank: 0, banks: [restBank(), restBank()] };
 }
 
 function makeKernel(
@@ -418,7 +419,7 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
     steps[1] = { note: 62, velocity: 90 };
     steps[2] = { note: null, velocity: 100 };
     steps[3] = { note: 64, velocity: 100 };
-    const seq: SeqPatch = { bank: 0, steps };
+    const seq: SeqPatch = { bank: 0, banks: [steps, restBank()] };
     const kernel = makeKernel(
       sampleRate,
       silentEffects(),
@@ -454,6 +455,40 @@ describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
         expect(voices[0].startFrame).toBe(item.frame);
       }
     }
+  });
+
+  it('plays different step frames from bank 1 and bank 2', () => {
+    const bankA = restBank();
+    bankA[0] = { note: 60, velocity: 100 };
+    bankA[1] = { note: 64, velocity: 100 };
+    const bankB = restBank();
+    bankB[0] = { note: 67, velocity: 100 };
+    bankB[1] = { note: 71, velocity: 110 };
+    const seq: SeqPatch = { bank: 0, banks: [bankA, bankB] };
+    const kernel = makeKernel(sampleRate, silentEffects(), offArp(), seq);
+    const start = 100;
+    kernel.handleEvent({ type: 'transport', frame: start, running: true });
+    const step = sixteenthStepFrames(120, sampleRate);
+    // Bank 1 (active at the transport start) fires C4 at the start frame.
+    renderRange(kernel, 0, start);
+    renderRange(kernel, start, 1);
+    expect(kernel.getVoices()).toHaveLength(1);
+    expect(kernel.getVoices()[0].note).toBe(60);
+    expect(kernel.getVoices()[0].startFrame).toBe(start);
+    // Switch to bank 2 before step 1; the next step frame is the bank 2
+    // pattern (B4 = 71) rather than bank 1's E4 = 64.
+    kernel.handleEvent({
+      type: 'seq',
+      frame: start + 1,
+      seq: { ...seq, bank: 1 },
+    });
+    renderRange(kernel, start + 1, step - 1);
+    renderRange(kernel, start + step, 1);
+    const voices = kernel.getVoices();
+    const bankBVoice = voices.find((v) => v.note === 71);
+    expect(bankBVoice?.startFrame).toBe(start + step);
+    expect(bankBVoice?.velocity).toBe(110);
+    expect(voices.some((v) => v.note === 64)).toBe(false);
   });
 
   it('keeps effect tails across 128-frame blocks and matches a single render', () => {

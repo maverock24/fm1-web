@@ -98,8 +98,12 @@ test('all 14 button, 7 encoder and 27 key labels are in the DOM', async ({
     const control = page.locator(`[data-control="${label}"]`);
     await expect(control).toHaveCount(1);
     await expect(control).toHaveAttribute('aria-label', label);
+    await expect(control).toHaveAttribute('role', 'slider');
+    await expect(control).toHaveAttribute('aria-valuemin', /^-?[0-9.]+$/);
+    await expect(control).toHaveAttribute('aria-valuemax', /^-?[0-9.]+$/);
+    await expect(control).toHaveAttribute('aria-valuenow', /^-?[0-9.]+$/);
     await expect(
-      page.getByRole('button', { name: label, exact: true }),
+      page.getByRole('slider', { name: label, exact: true }),
     ).toHaveCount(1);
   }
 
@@ -151,6 +155,38 @@ test('pointer press on a key sets voice count 1 and release returns 0', async ({
   await expect(statusVoices).toHaveText('1');
   await page.mouse.move(5, 5);
   await expect(statusVoices).toHaveText('0');
+  await page.mouse.up();
+  await expect(statusVoices).toHaveText('0');
+});
+
+test('voice readout reports the engine voice count, not the held-note set', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const statusVoices = page.locator('[data-status="voices"]');
+  const engineStatus = page.locator('.fm1-engine-status');
+
+  // Start the realtime engine with a click and wait for it to run.
+  await page.locator('[data-control="HOME"]').click();
+  await expect(page.locator('.fm1-lcd')).toHaveAttribute('data-page', 'HOME');
+  await expect(engineStatus).toHaveAttribute(
+    'data-engine-status',
+    'running',
+    { timeout: 10000 },
+  );
+  await expect(statusVoices).toHaveText('0');
+
+  // Hold C4 with the pointer and strike the same note from the laptop row:
+  // the engine allocates two voices while the held-note set holds one note.
+  const key = page.locator('[data-note="60"]');
+  const box = requireBox(await key.boundingBox(), 'C4 key');
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.25);
+  await page.mouse.down();
+  await expect(statusVoices).toHaveText('1');
+  await page.keyboard.down('z');
+  await expect(statusVoices).toHaveText('2');
+  await page.keyboard.up('z');
+  await expect(statusVoices).toHaveText('1');
   await page.mouse.up();
   await expect(statusVoices).toHaveText('0');
 });
@@ -212,7 +248,7 @@ test('HOME and the page buttons reach all nine LCD pages', async ({ page }) => {
   await expect(lcd).toHaveAttribute('data-page', 'ALGORITHM');
 
   // SELECT encoder click cycles forward as well: ALGORITHM -> ENV.
-  await page.getByRole('button', { name: 'SELECT', exact: true }).click();
+  await page.getByRole('slider', { name: 'SELECT', exact: true }).click();
   await expect(lcd).toHaveAttribute('data-page', 'ENV');
 });
 
@@ -229,6 +265,11 @@ test('dragging the ALGORITHM encoder up changes the algorithm number', async ({
 
   const dial = page.locator('[data-control="ALGORITHM"]');
   await expect(dial).toHaveAttribute('aria-label', 'ALGORITHM');
+  await expect(dial).toHaveAttribute('role', 'slider');
+  await expect(dial).toHaveAttribute('aria-valuemin', '0');
+  await expect(dial).toHaveAttribute('aria-valuemax', '31');
+  const nowBefore = Number(await dial.getAttribute('aria-valuenow'));
+  expect(Number.isFinite(nowBefore)).toBe(true);
   const box = requireBox(await dial.boundingBox(), 'ALGORITHM encoder');
   const cx = box.x + box.width / 2;
   const cy = box.y + box.height / 2;
@@ -240,6 +281,36 @@ test('dragging the ALGORITHM encoder up changes the algorithm number', async ({
   await expect(algorithm).not.toHaveText(before);
   const after = (await algorithm.innerText()).trim();
   expect(Number(after)).toBeGreaterThan(Number(before));
+  const nowAfter = Number(await dial.getAttribute('aria-valuenow'));
+  expect(Number.isFinite(nowAfter)).toBe(true);
+  expect(nowAfter).toBeGreaterThan(nowBefore);
+  expect(nowAfter).toBe(Number(after) - 1);
+});
+
+test('focused key plays on Enter and Space and releases on keyup', async ({
+  page,
+}) => {
+  await page.goto('/');
+  const statusVoices = page.locator('[data-status="voices"]');
+  const homeVoices = page.locator('.fm1-lcd [data-field="voices"]');
+  const key = page.locator('[data-note="60"]');
+  await expect(statusVoices).toHaveText('0');
+
+  await key.focus();
+  await page.keyboard.down('Enter');
+  await expect(statusVoices).toHaveText('1');
+  await expect(homeVoices).toHaveText('1');
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.up('Enter');
+  await expect(statusVoices).toHaveText('0');
+  await expect(key).toHaveAttribute('aria-pressed', 'false');
+
+  await page.keyboard.down('Space');
+  await expect(statusVoices).toHaveText('1');
+  await expect(key).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.up('Space');
+  await expect(statusVoices).toHaveText('0');
+  await expect(key).toHaveAttribute('aria-pressed', 'false');
 });
 
 test('dragging the SEQ KNOB2 encoder moves the cursor cell marker', async ({

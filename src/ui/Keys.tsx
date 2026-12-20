@@ -4,11 +4,16 @@
 //
 // Pointer/touch presses derive velocity from the vertical position on the
 // key (top = 127, bottom = 1) and release on pointerup, pointercancel and
-// pointerleave. Laptop keyboard rows Z-M and Q-P (plus the sharp digits)
-// play from the base octave chosen with OCT-/OCT+ in Controls.
+// pointerleave. A focused key plays on Enter or Space (keydown) and releases
+// on keyup (or blur) at the fixed laptop-key velocity. Laptop keyboard rows
+// Z-M and Q-P (plus the sharp digits) play from the base octave chosen with
+// OCT-/OCT+ in Controls.
 
 import { useLayoutEffect, useRef } from 'react';
-import type { PointerEvent as ReactPointerEvent } from 'react';
+import type {
+  KeyboardEvent as ReactKeyboardEvent,
+  PointerEvent as ReactPointerEvent,
+} from 'react';
 
 /** First key on the device: F3 = MIDI 53. */
 export const FIRST_KEY_NOTE = 53;
@@ -157,6 +162,7 @@ export function Keys({
 }: KeysProps) {
   const activePointersRef = useRef<Map<number, number>>(new Map());
   const pressedKeysRef = useRef<Map<string, number>>(new Map());
+  const keyboardNotesRef = useRef<Set<number>>(new Set());
 
   // Layout effect so the window keyboard listener is attached in the same
   // task the keys commit; a fast key press cannot race a pending passive effect.
@@ -232,6 +238,35 @@ export function Keys({
     onNoteOff(note);
   };
 
+  const handleKeyDown = (
+    note: number,
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ): void => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (keyboardNotesRef.current.has(note)) return;
+    keyboardNotesRef.current.add(note);
+    onNoteOn(note, LAPTOP_KEY_VELOCITY);
+  };
+
+  const handleKeyUp = (
+    note: number,
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+  ): void => {
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    event.preventDefault();
+    if (!keyboardNotesRef.current.has(note)) return;
+    keyboardNotesRef.current.delete(note);
+    onNoteOff(note);
+  };
+
+  const handleBlur = (note: number): void => {
+    if (!keyboardNotesRef.current.has(note)) return;
+    keyboardNotesRef.current.delete(note);
+    onNoteOff(note);
+  };
+
   const keyHandlers = (note: number) => ({
     onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) =>
       handlePointerDown(note, event),
@@ -241,6 +276,11 @@ export function Keys({
       handlePointerRelease(note, event),
     onPointerLeave: (event: ReactPointerEvent<HTMLButtonElement>) =>
       handlePointerRelease(note, event),
+    onKeyDown: (event: ReactKeyboardEvent<HTMLButtonElement>) =>
+      handleKeyDown(note, event),
+    onKeyUp: (event: ReactKeyboardEvent<HTMLButtonElement>) =>
+      handleKeyUp(note, event),
+    onBlur: () => handleBlur(note),
   });
 
   return (

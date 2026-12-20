@@ -268,12 +268,16 @@ export function defaultArp(): ArpPatch {
   return { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false };
 }
 
-export function defaultSeq(): SeqPatch {
+function emptySeqBank(): SeqStep[] {
   const steps: SeqStep[] = [];
   for (let i = 0; i < SEQ_STEPS; i += 1) {
     steps.push({ note: null, velocity: SEQ_REST_VELOCITY });
   }
-  return { bank: 0, steps };
+  return steps;
+}
+
+export function defaultSeq(): SeqPatch {
+  return { bank: 0, banks: [emptySeqBank(), emptySeqBank()] };
 }
 
 export function defaultTransport(): TransportState {
@@ -366,20 +370,15 @@ export function clampArp(raw: unknown): ArpPatch {
   };
 }
 
-/** Clamp a sequencer patch to its ranges; always returns 16 steps. */
-export function clampSeq(raw: unknown): SeqPatch {
-  const defaults = defaultSeq();
-  if (!isRecord(raw)) return defaults;
-  const bank = clampIntSetting(
-    raw.bank,
-    SEQ_BANK_MIN,
-    SEQ_BANK_MAX,
-    defaults.bank,
-  );
-  const rawSteps = Array.isArray(raw.steps) ? raw.steps : [];
+/** Clamp one 16-step bank; missing or malformed steps become rests. */
+function clampSeqBank(
+  rawBank: unknown,
+  fallback: readonly SeqStep[],
+): SeqStep[] {
+  const rawSteps = Array.isArray(rawBank) ? rawBank : [];
   const steps: SeqStep[] = [];
   for (let i = 0; i < SEQ_STEPS; i += 1) {
-    const fallback = defaults.steps[i];
+    const fallbackStep = fallback[i];
     const rawStep: unknown = rawSteps[i];
     if (isRecord(rawStep)) {
       const note =
@@ -390,14 +389,40 @@ export function clampSeq(raw: unknown): SeqPatch {
         rawStep.velocity,
         SEQ_VELOCITY_MIN,
         SEQ_VELOCITY_MAX,
-        fallback.velocity,
+        fallbackStep.velocity,
       );
       steps.push({ note, velocity });
     } else {
-      steps.push({ note: null, velocity: fallback.velocity });
+      steps.push({ note: null, velocity: fallbackStep.velocity });
     }
   }
-  return { bank, steps };
+  return steps;
+}
+
+/**
+ * Clamp a sequencer patch to its ranges; always returns two banks of 16 steps.
+ * Older stored payloads held a single `steps` array plus `bank`; that pattern
+ * is migrated into the bank named by `bank` so the other bank stays rests.
+ */
+export function clampSeq(raw: unknown): SeqPatch {
+  const defaults = defaultSeq();
+  if (!isRecord(raw)) return defaults;
+  const bank = clampIntSetting(
+    raw.bank,
+    SEQ_BANK_MIN,
+    SEQ_BANK_MAX,
+    defaults.bank,
+  );
+  const rawBanks = Array.isArray(raw.banks) ? raw.banks : null;
+  const banks: [SeqStep[], SeqStep[]] = [
+    clampSeqBank(rawBanks?.[0], defaults.banks[0]),
+    clampSeqBank(rawBanks?.[1], defaults.banks[1]),
+  ];
+  if (rawBanks === null && Array.isArray(raw.steps)) {
+    const target = bank === 0 ? 0 : 1;
+    banks[target] = clampSeqBank(raw.steps, defaults.banks[target]);
+  }
+  return { bank, banks };
 }
 
 function clampFilterEffect(raw: unknown, fallback: FilterEffect): FilterEffect {
@@ -744,14 +769,19 @@ export function reduce(state: StoreState, action: StoreAction): StoreState {
         SEQ_VELOCITY_MIN,
         SEQ_VELOCITY_MAX,
       );
-      const steps = state.settings.seq.steps.map((step, i) =>
+      const activeBank = state.settings.seq.bank === 0 ? 0 : 1;
+      const nextBanks: [SeqStep[], SeqStep[]] = [
+        state.settings.seq.banks[0],
+        state.settings.seq.banks[1],
+      ];
+      nextBanks[activeBank] = nextBanks[activeBank].map((step, i) =>
         i === action.index ? { note, velocity } : step,
       );
       return {
         ...state,
         settings: {
           ...state.settings,
-          seq: { ...state.settings.seq, steps },
+          seq: { ...state.settings.seq, banks: nextBanks },
         },
       };
     }

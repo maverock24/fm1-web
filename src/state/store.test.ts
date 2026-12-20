@@ -270,13 +270,14 @@ describe('store: settings clamp', () => {
       velocity: 500,
     });
     let seq = store.getState().settings.seq;
-    expect(seq.steps).toHaveLength(16);
-    expect(seq.steps[3]).toEqual({ note: 127, velocity: 127 });
-    expect(seq.steps[0]).toEqual({ note: null, velocity: 100 });
+    expect(seq.banks[0]).toHaveLength(16);
+    expect(seq.banks[1]).toHaveLength(16);
+    expect(seq.banks[0][3]).toEqual({ note: 127, velocity: 127 });
+    expect(seq.banks[0][0]).toEqual({ note: null, velocity: 100 });
 
     store.dispatch({ type: 'setSeqStep', index: 3, note: null, velocity: 0 });
     seq = store.getState().settings.seq;
-    expect(seq.steps[3]).toEqual({ note: null, velocity: 1 });
+    expect(seq.banks[0][3]).toEqual({ note: null, velocity: 1 });
 
     store.dispatch({ type: 'setSeqBank', bank: 9 });
     expect(store.getState().settings.seq.bank).toBe(1);
@@ -330,19 +331,39 @@ describe('store: sequencer transport', () => {
     store.dispatch({ type: 'setCursor', index: 3 });
     store.dispatch({ type: 'recordNote', note: 64, velocity: 90 });
     let state = store.getState();
-    expect(state.settings.seq.steps[3]).toEqual({ note: 64, velocity: 90 });
+    expect(state.settings.seq.banks[0][3]).toEqual({ note: 64, velocity: 90 });
     expect(state.transport.cursor).toBe(4);
 
     store.dispatch({ type: 'setCursor', index: 15 });
     store.dispatch({ type: 'recordNote', note: 300, velocity: 999 });
     state = store.getState();
-    expect(state.settings.seq.steps[15]).toEqual({ note: 127, velocity: 127 });
+    expect(state.settings.seq.banks[0][15]).toEqual({
+      note: 127,
+      velocity: 127,
+    });
     expect(state.transport.cursor).toBe(0);
 
     store.dispatch({ type: 'recordNote', note: -5, velocity: 0 });
     state = store.getState();
-    expect(state.settings.seq.steps[0]).toEqual({ note: 0, velocity: 1 });
+    expect(state.settings.seq.banks[0][0]).toEqual({ note: 0, velocity: 1 });
     expect(state.transport.cursor).toBe(1);
+  });
+
+  it('edits bank 2 step 0 without touching bank 1 and switching shows the other pattern', () => {
+    const store = createStore();
+    store.dispatch({ type: 'setSeqStep', index: 0, note: 60, velocity: 100 });
+    store.dispatch({ type: 'setSeqBank', bank: 1 });
+    store.dispatch({ type: 'setSeqStep', index: 0, note: 67, velocity: 110 });
+
+    let seq = store.getState().settings.seq;
+    expect(seq.banks[1][0]).toEqual({ note: 67, velocity: 110 });
+    expect(seq.banks[0][0]).toEqual({ note: 60, velocity: 100 });
+
+    store.dispatch({ type: 'setSeqBank', bank: 0 });
+    seq = store.getState().settings.seq;
+    expect(seq.bank).toBe(0);
+    expect(seq.banks[0][0]).toEqual({ note: 60, velocity: 100 });
+    expect(seq.banks[1][0]).toEqual({ note: 67, velocity: 110 });
   });
 
   it('setSeqBank switches the sequencer and transport banks, clamped to 0..1', () => {

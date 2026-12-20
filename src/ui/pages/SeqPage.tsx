@@ -46,7 +46,8 @@ export function SeqPage({ state }: SeqPageProps) {
   const seq = state.settings.seq;
   const transport = state.transport;
   const bankNumber = Math.min(SEQ_BANKS, Math.max(1, transport.bank + 1));
-  const steps = seq.steps.slice(0, SEQ_STEPS);
+  const activeBank = seq.banks[transport.bank === 0 ? 0 : 1];
+  const steps = activeBank.slice(0, SEQ_STEPS);
   const cursor = Math.min(SEQ_STEPS - 1, Math.max(0, transport.cursor));
   const playing = transport.playing;
   const recording = transport.recording;

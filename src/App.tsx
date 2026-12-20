@@ -23,8 +23,6 @@ import type { StoreState } from './state/store.ts';
 import { Device } from './ui/Device.tsx';
 import { noteName } from './ui/Keys.tsx';
 
-/** Twelve-voice polyphony (research Q3), the engine's active-voice budget. */
-const MAX_VOICES = 12;
 const KEYBOARD_OCTAVE_MIN = 0;
 const KEYBOARD_OCTAVE_MAX = 8;
 const DEFAULT_KEYBOARD_OCTAVE = 4;
@@ -100,8 +98,11 @@ export default function App() {
   const [octave, setOctave] = useState(DEFAULT_KEYBOARD_OCTAVE);
   const [engineStatus, setEngineStatus] = useState<EngineStatus>('idle');
   const [engineError, setEngineError] = useState('');
+  const [engineVoices, setEngineVoices] = useState<number | null>(null);
   const engineRunningRef = useRef(false);
   const engineStartingRef = useRef(false);
+
+  useEffect(() => engine.onVoices(setEngineVoices), [engine]);
 
   const ensureEngine = useCallback((): void => {
     if (engineRunningRef.current || engineStartingRef.current) return;
@@ -251,14 +252,14 @@ export default function App() {
     });
   }, [store, engine, storage]);
 
-  // Engine exposes no active-voice query, so the readout is the held-note
-  // count plus notes ringing under sustain, capped at the 12-voice budget
-  // once the engine is running. When the engine cannot start (audio-less
-  // host) the held count keeps the UI honest.
+  // Once the realtime worklet is running, show the engine's own active-voice
+  // count from its { type: 'voices', count } reports. Before the engine starts,
+  // or when the worklet cannot run on this host, fall back to the held-note
+  // count plus notes ringing under sustain.
   const soundingNotes = new Set<number>([...heldNotes, ...sustainedNotes]);
   const voiceCount =
-    engineStatus === 'running'
-      ? Math.min(soundingNotes.size, MAX_VOICES)
+    engineStatus === 'running' && engineVoices !== null
+      ? engineVoices
       : soundingNotes.size;
 
   const lastNoteLabel = lastNote === null ? '--' : noteName(lastNote);

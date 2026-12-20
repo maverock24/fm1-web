@@ -50,11 +50,12 @@ function offArp(): ArpPatch {
   return { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false };
 }
 
+function restBank(): { note: null; velocity: number }[] {
+  return Array.from({ length: 16 }, () => ({ note: null, velocity: 100 }));
+}
+
 function restSeq(): SeqPatch {
-  return {
-    bank: 0,
-    steps: Array.from({ length: 16 }, () => ({ note: null, velocity: 100 })),
-  };
+  return { bank: 0, banks: [restBank(), restBank()] };
 }
 
 /** Serialized parameter set: everything except the preset name and category. */

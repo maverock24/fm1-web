@@ -8,9 +8,12 @@
 // While the delay has not expired nextSample() returns 0 and the phase does
 // not advance.
 //
-// `keySync` resets phase, step index and delay on noteOn(); `sync` marks the
-// LFO as shared across voices (its owner decides whether notes share one
-// instance) and does not change the phase here.
+// `keySync` resets phase, step index and delay on noteOn(); when `sync` is true
+// and the caller passes an absolute sample frame to nextSample(frame), the
+// waveform phase is shared across voices: phase = frac(frame * increment) and
+// step = floor(frame * increment), driven by the Kernel's sample clock rather
+// than by the voice's own note-on. The per-voice delay still counts down from
+// noteOn() in both modes, and keySync only affects per-voice (sync false) LFOs.
 // Sample-and-hold draws each step's value from a deterministic integer hash of
 // the step index, never Math.random.
 
@@ -95,13 +98,34 @@ export class Lfo {
     return this._value * (clampInt(this.config.amd, 0, 99) / 99);
   }
 
-  nextSample(): number {
+  /**
+   * Emit one sample. When `sync` is set and `frame` is supplied (the engine's
+   * absolute sample frame), the phase and step come from that shared clock so
+   * every voice stays in phase; otherwise the LFO advances its own counter.
+   */
+  nextSample(frame?: number): number {
     if (this.delayRemaining > 0) {
       this.delayRemaining -= 1;
       this._value = 0;
       return 0;
     }
-    const value = this.waveformAt(this.phase);
+    if (
+      this.config.sync &&
+      typeof frame === 'number' &&
+      Number.isFinite(frame)
+    ) {
+      const total = frame * this.increment;
+      const step = Math.floor(total);
+      const phase = total - step;
+      const hold = hashStep(step);
+      this.phase = phase;
+      this.step = step;
+      this.hold = hold;
+      const value = this.waveformAt(phase, hold);
+      this._value = value;
+      return value;
+    }
+    const value = this.waveformAt(this.phase, this.hold);
     this.phase += this.increment;
     if (this.phase >= 1) {
       this.phase -= Math.floor(this.phase);
@@ -116,7 +140,7 @@ export class Lfo {
     this.increment = lfoFrequency(this.config.speed) / this.sampleRate;
   }
 
-  private waveformAt(p: number): number {
+  private waveformAt(p: number, hold: number): number {
     const waveform = clampInt(this.config.waveform, 0, 5);
     switch (waveform) {
       case 0:
@@ -136,7 +160,7 @@ export class Lfo {
         return Math.sin(2 * Math.PI * p);
       default:
         // Sample and hold: deterministic hash of the step index.
-        return this.hold;
+        return hold;
     }
   }
 }

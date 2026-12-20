@@ -18,6 +18,15 @@ export interface AckMessage {
 }
 
 /**
+ * Voice-count report posted by the worklet processor after a render block;
+ * sent only when `kernel.getVoices().length` changed.
+ */
+export interface VoicesMessage {
+  type: 'voices';
+  count: number;
+}
+
+/**
  * Messages the main thread posts to the worklet. `frame` is the absolute
  * sample frame the message is due at; when it is absent the message applies
  * at the next render block.
@@ -84,6 +93,18 @@ export function isAckMessage(raw: unknown): raw is AckMessage {
     message.type === 'ack' &&
     typeof message.id === 'number' &&
     Number.isFinite(message.id)
+  );
+}
+
+/** True when `raw` is a voice-count report posted by the worklet processor. */
+export function isVoicesMessage(raw: unknown): raw is VoicesMessage {
+  if (typeof raw !== 'object' || raw === null) return false;
+  const message = raw as { type?: unknown; count?: unknown };
+  return (
+    message.type === 'voices' &&
+    typeof message.count === 'number' &&
+    Number.isInteger(message.count) &&
+    message.count >= 0
   );
 }
 
