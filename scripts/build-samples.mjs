@@ -1,5 +1,6 @@
 // Sample kit builder, runnable with plain Node 24:
 //   node scripts/build-samples.mjs --kit beat
+//   node scripts/build-samples.mjs --kit acoustic
 // Fetches the licensed sources into SAMPLE_SRC (default /tmp/fm1web-sample-src),
 // asserts their licence files, converts the kit's 16 pads with ffmpeg to
 // public/samples/<kit>/pNN.wav (mono, 44100 Hz, s16, <= 0.8 s, trimmed and
@@ -133,6 +134,36 @@ export const KITS = {
       file: 'samples/ShakerLong01.flac',
       src: 'synthesizer-percussion',
       trimSec: 0.2,
+    },
+  ],
+  acoustic: [
+    { file: 'package/dist/assets/kick.mp3', src: 'teropa', trimSec: 0.5 },
+    { file: 'package/dist/assets/snare.mp3', src: 'teropa', trimSec: 0.6 },
+    { file: 'package/dist/assets/snare2.mp3', src: 'teropa', trimSec: 0.6 },
+    { file: 'package/dist/assets/snare3.mp3', src: 'teropa', trimSec: 0.5 },
+    { file: 'package/dist/assets/hatClosed.mp3', src: 'teropa', trimSec: 0.25 },
+    { file: 'package/dist/assets/hatClosed2.mp3', src: 'teropa', trimSec: 0.4 },
+    { file: 'package/dist/assets/hatOpen.mp3', src: 'teropa', trimSec: 0.45 },
+    { file: 'package/dist/assets/hatOpen2.mp3', src: 'teropa', trimSec: 0.5 },
+    { file: 'package/dist/assets/tomLow.mp3', src: 'teropa', trimSec: 0.75 },
+    { file: 'package/dist/assets/tomMid.mp3', src: 'teropa', trimSec: 0.8 },
+    { file: 'package/dist/assets/tomHigh.mp3', src: 'teropa', trimSec: 0.7 },
+    { file: 'package/dist/assets/crash.mp3', src: 'teropa', trimSec: 0.8 },
+    { file: 'package/dist/assets/ride.mp3', src: 'teropa', trimSec: 0.8 },
+    {
+      file: 'samples/HandClap/01_02.flac',
+      src: 'world-percussion',
+      trimSec: 0.5,
+    },
+    {
+      file: 'samples/HandClap/01_05.flac',
+      src: 'world-percussion',
+      trimSec: 0.45,
+    },
+    {
+      file: 'samples/HandClap/02_02.flac',
+      src: 'world-percussion',
+      trimSec: 0.4,
     },
   ],
 };

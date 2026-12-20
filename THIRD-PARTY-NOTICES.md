@@ -15,6 +15,28 @@
   under Creative Commons 0."
 - Used by the `acoustic` sampled kit (S6).
 
+### Sample provenance for @teropa/drumkit 1.1.0
+
+The package's code licence is MIT; its 13 MP3 samples come from freesound.org. The upstream README
+says, verbatim: "Samples are from freesound.org: DWDS'S Deep House Drum kit, licensed under Creative
+Commons Attribution; Stomachache's Analog Cymbal, license under Creative Commons 0; Karman Lyne's
+808 toms, license under Creative Commons 0." The README does not state a CC-BY version; the sound
+pages in the linked freesound pack (checked 2026-12-20) link to CC-BY 3.0. The package does not map
+individual files to individual sound pages, so all 13 MP3s carry this attribution:
+
+- DWSD's Deep House Drum kit - author DWSD - source: freesound.org
+  https://freesound.org/people/DWSD/packs/11575/ via `@teropa/drumkit` 1.1.0 - licence: CC-BY 3.0
+  (README: "Creative Commons Attribution", version not stated upstream; the linked sound pages
+  show CC-BY 3.0), https://creativecommons.org/licenses/by/3.0/
+- Stomachache's Analog Cymbal - author stomachache - source:
+  https://freesound.org/people/stomachache/sounds/140153/ via `@teropa/drumkit` 1.1.0 - licence:
+  CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+- Karman Lyne's 808 toms - author Karman_Lyne - source:
+  https://freesound.org/people/Karman_Lyne/sounds/520168/ via `@teropa/drumkit` 1.1.0 - licence:
+  CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
+- Changes in this repository: converted to mono 44.1 kHz 16-bit WAV, trimmed and faded
+  (`scripts/build-samples.mjs`).
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
@@ -48,8 +70,8 @@ SOFTWARE.
 - Source: https://github.com/freepats/world-percussion (branch `2020-09-05`)
 - Licence: CC0 1.0 Universal, https://creativecommons.org/publicdomain/zero/1.0/
   The clone's `LICENSE.txt` file contains "CC0 1.0 Universal".
-- Used by the `world` sampled kit and by the three clap pads of the `acoustic`
-  kit.
+- Used by the `world` sampled kit and by the three clap pads (`p13`-`p15`) of the
+  `acoustic` kit.
 
 ## Note on CC0 sources
 

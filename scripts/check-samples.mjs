@@ -174,10 +174,28 @@ function checkProvenance(kitIds) {
     fail('THIRD-PARTY-NOTICES.md: missing freepats/synthesizer-percussion');
   }
   if (
-    kitIds.includes('world') &&
+    (kitIds.includes('world') || kitIds.includes('acoustic')) &&
     !notices.includes('freepats/world-percussion')
   ) {
     fail('THIRD-PARTY-NOTICES.md: missing freepats/world-percussion');
+  }
+  if (kitIds.includes('acoustic')) {
+    if (!notices.includes('DWSD')) {
+      fail('THIRD-PARTY-NOTICES.md: missing DWSD sample attribution');
+    }
+    if (!notices.includes('CC-BY')) {
+      fail('THIRD-PARTY-NOTICES.md: missing CC-BY sample licence');
+    }
+    if (!notices.includes('freesound.org')) {
+      fail('THIRD-PARTY-NOTICES.md: missing freesound.org source URL');
+    }
+    const acousticRow = findKitRow(samples, 'acoustic');
+    if (!acousticRow || !/CC-BY/.test(acousticRow)) {
+      fail('SAMPLES.md: acoustic row lacks CC-BY provenance');
+    }
+    if (!acousticRow || !acousticRow.includes('/licenses/by/')) {
+      fail('SAMPLES.md: acoustic row lacks the CC-BY licence URL');
+    }
   }
 }
 

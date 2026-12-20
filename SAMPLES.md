@@ -16,7 +16,7 @@ kits are built by `scripts/build-samples.mjs` from local copies of these sources
 | Kit | Source | Repo / tag | Licence | Licence URL |
 | --- | --- | --- | --- | --- |
 | `beat` | FreePats Synthesizer Percussion | https://github.com/freepats/synthesizer-percussion (`--depth 1`) | CC0 1.0 Universal | https://creativecommons.org/publicdomain/zero/1.0/ |
-| `acoustic` | `@teropa/drumkit` v1.1.0 (13 one-shots, MIT code licence; attribution in `THIRD-PARTY-NOTICES.md`) + 3 claps from FreePats World and Rare Percussion | npm `@teropa/drumkit@1.1.0`; https://github.com/freepats/world-percussion (`--depth 1 --branch 2020-09-05`) | MIT; CC0 1.0 Universal | https://opensource.org/license/mit ; https://creativecommons.org/publicdomain/zero/1.0/ |
+| `acoustic` | `@teropa/drumkit` v1.1.0 (13 one-shots; code MIT, samples CC-BY 3.0 per the linked freesound pages; attribution in `THIRD-PARTY-NOTICES.md`) + 3 claps from FreePats World and Rare Percussion | npm `@teropa/drumkit@1.1.0`; https://github.com/freepats/world-percussion (`--depth 1 --branch 2020-09-05`) | MIT; CC-BY 3.0; CC0 1.0 Universal | https://opensource.org/license/mit ; https://creativecommons.org/licenses/by/3.0/ ; https://creativecommons.org/publicdomain/zero/1.0/ |
 | `world` | FreePats World and Rare Percussion | https://github.com/freepats/world-percussion (`--depth 1 --branch 2020-09-05`) | CC0 1.0 Universal | https://creativecommons.org/publicdomain/zero/1.0/ |
 
 ## Commands used to fetch and build (`SAMPLE_SRC` defaults to `/tmp/fm1web-sample-src`)
@@ -26,6 +26,7 @@ timeout 180 git clone --depth 1 https://github.com/freepats/synthesizer-percussi
 timeout 180 git clone --depth 1 --branch 2020-09-05 https://github.com/freepats/world-percussion /tmp/fm1web-sample-src/world-percussion
 timeout 120 npm pack @teropa/drumkit@1.1.0   # extracted into /tmp/fm1web-sample-src/teropa
 timeout 300 node scripts/build-samples.mjs --kit beat
+timeout 300 node scripts/build-samples.mjs --kit acoustic
 ```
 
 `scripts/build-samples.mjs` runs the clones and `npm pack` itself when the source copy is missing,
@@ -56,14 +57,41 @@ All 16 pads come from `samples/` in the cloned `freepats/synthesizer-percussion`
 | p14 | 67 | Shaker | `samples/Shaker04.flac` | `public/samples/beat/p14.wav` | 5326 |
 | p15 | 68 | Shaker long | `samples/ShakerLong01.flac` | `public/samples/beat/p15.wav` | 14718 |
 
-Byte totals: `beat` 562120 bytes (16 files); all kits 562120 bytes, under the 4 MiB (4194304 byte)
-limit.
+## `acoustic` kit (`@teropa/drumkit` 1.1.0 + FreePats claps)
+
+Pads 0-12 come from `package/dist/assets/` inside the `@teropa/drumkit@1.1.0` npm tarball (code MIT;
+sample provenance in `THIRD-PARTY-NOTICES.md`). Pads 13-15 come from `samples/HandClap/` in the
+cloned `freepats/world-percussion` tree (CC0 1.0 Universal).
+
+| Pad | Note | Label | Source file | Output | Bytes |
+| --- | --- | --- | --- | --- | --- |
+| p00 | 53 | Kick | `package/dist/assets/kick.mp3` (teropa) | `public/samples/acoustic/p00.wav` | 43502 |
+| p01 | 54 | Snare 1 | `package/dist/assets/snare.mp3` (teropa) | `public/samples/acoustic/p01.wav` | 48824 |
+| p02 | 55 | Snare 2 | `package/dist/assets/snare2.mp3` (teropa) | `public/samples/acoustic/p02.wav` | 52998 |
+| p03 | 56 | Snare 3 | `package/dist/assets/snare3.mp3` (teropa) | `public/samples/acoustic/p03.wav` | 44178 |
+| p04 | 57 | Closed hat 1 | `package/dist/assets/hatClosed.mp3` (teropa) | `public/samples/acoustic/p04.wav` | 20538 |
+| p05 | 58 | Closed hat 2 | `package/dist/assets/hatClosed2.mp3` (teropa) | `public/samples/acoustic/p05.wav` | 33850 |
+| p06 | 59 | Open hat 1 | `package/dist/assets/hatOpen.mp3` (teropa) | `public/samples/acoustic/p06.wav` | 21748 |
+| p07 | 60 | Open hat 2 | `package/dist/assets/hatOpen2.mp3` (teropa) | `public/samples/acoustic/p07.wav` | 38132 |
+| p08 | 61 | Low tom | `package/dist/assets/tomLow.mp3` (teropa) | `public/samples/acoustic/p08.wav` | 66166 |
+| p09 | 62 | Mid tom | `package/dist/assets/tomMid.mp3` (teropa) | `public/samples/acoustic/p09.wav` | 70638 |
+| p10 | 63 | High tom | `package/dist/assets/tomHigh.mp3` (teropa) | `public/samples/acoustic/p10.wav` | 60636 |
+| p11 | 64 | Crash | `package/dist/assets/crash.mp3` (teropa) | `public/samples/acoustic/p11.wav` | 70638 |
+| p12 | 65 | Ride | `package/dist/assets/ride.mp3` (teropa) | `public/samples/acoustic/p12.wav` | 69270 |
+| p13 | 66 | Clap 1 | `samples/HandClap/01_02.flac` (world-percussion) | `public/samples/acoustic/p13.wav` | 35658 |
+| p14 | 67 | Clap 2 | `samples/HandClap/01_05.flac` (world-percussion) | `public/samples/acoustic/p14.wav` | 32588 |
+| p15 | 68 | Clap 3 | `samples/HandClap/02_02.flac` (world-percussion) | `public/samples/acoustic/p15.wav` | 23566 |
+
+Byte totals: `beat` 562120 bytes (16 files), `acoustic` 732930 bytes (16 files); all kits 1295050
+bytes, under the 4 MiB (4194304 byte) limit.
 
 ## Notes
 
 - CC0 sources need no attribution; provenance is recorded here so the claim is auditable.
-- `@teropa/drumkit` is MIT; its npm tarball carries no LICENSE file, so the upstream copyright line
-  is quoted in `THIRD-PARTY-NOTICES.md` and the version is pinned to 1.1.0.
+- `@teropa/drumkit` code is MIT; its npm tarball carries no LICENSE file, so the upstream copyright
+  line is quoted in `THIRD-PARTY-NOTICES.md` and the version is pinned to 1.1.0. The README states the
+  samples are from freesound.org (DWSD's Deep House Drum kit under Creative Commons Attribution, plus
+  two CC0 sources); the full attribution is recorded in `THIRD-PARTY-NOTICES.md`.
 - Sources excluded on licence grounds: Freesound (login required, per-sound licences), TidalCycles
   Dirt-Samples 808/909 (no licence file), magazine "free for personal use" packs (no redistribution
   grant).
