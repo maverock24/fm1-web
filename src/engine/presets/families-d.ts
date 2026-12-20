@@ -1,0 +1,951 @@
+// Clean-room preset families D: mallets, choirs, percussion and sweeps, 16
+// variations each. Every patch here is original sound design written for
+// fm1-web; no data is copied from the factory bank, Dexed or any M-VAVE
+// material.
+//
+// Builders and the Eg8 tuple shape come from families-a.ts (same folder,
+// shared so all family files use one representation). Column order is
+// ALGORITHM_TABLE order: index 0 is operator 6, index 5 is operator 1.
+
+import type { Preset } from './index.ts';
+import { makePatch, op } from './families-a.ts';
+import type { Eg8 } from './families-a.ts';
+
+// Mallet envelopes: hard strike, soft strike, ringing bar and tine decay.
+const MAL_HARD: Eg8 = [99, 74, 64, 70, 99, 56, 18, 0];
+const MAL_SOFT: Eg8 = [99, 68, 60, 66, 99, 52, 20, 0];
+const MAL_RING: Eg8 = [99, 82, 74, 78, 99, 72, 44, 0];
+const MAL_MOD: Eg8 = [99, 78, 66, 72, 99, 64, 30, 0];
+const MAL_TINE: Eg8 = [99, 64, 54, 62, 99, 40, 10, 0];
+
+// Choir envelopes: vowel ooh, open ahh, breathy and bright shapes.
+const CHO_OOH: Eg8 = [68, 84, 88, 80, 88, 94, 92, 0];
+const CHO_AHH: Eg8 = [72, 86, 90, 82, 90, 96, 94, 0];
+const CHO_BREATH: Eg8 = [74, 88, 90, 84, 88, 94, 92, 0];
+const CHO_BRIGHT: Eg8 = [80, 88, 90, 84, 92, 96, 94, 0];
+const CHO_MOD: Eg8 = [70, 84, 88, 80, 86, 90, 84, 0];
+
+// Percussion envelopes: hit, snap, ring, clang and modulator bursts.
+const PC_HIT: Eg8 = [99, 86, 72, 66, 99, 44, 6, 0];
+const PC_SNAP: Eg8 = [99, 80, 66, 62, 99, 34, 0, 0];
+const PC_RING: Eg8 = [99, 90, 80, 74, 99, 64, 24, 0];
+const PC_MOD: Eg8 = [99, 92, 76, 68, 99, 52, 12, 0];
+const PC_CLANG: Eg8 = [99, 78, 62, 58, 99, 38, 4, 0];
+
+// Sweep envelopes: slow rise, drift, alarm, modulated and falling tails.
+const SW_RISE: Eg8 = [42, 78, 84, 88, 84, 96, 94, 0];
+const SW_DRIFT: Eg8 = [56, 82, 86, 82, 88, 96, 92, 0];
+const SW_ALARM: Eg8 = [84, 88, 90, 86, 92, 96, 94, 0];
+const SW_MOD: Eg8 = [48, 80, 86, 84, 86, 94, 90, 0];
+const SW_TAIL: Eg8 = [92, 78, 70, 76, 94, 70, 40, 0];
+
+// ---------------------------------------------------------------------------
+// Mallets: struck bars, tines and metal plates with high-ratio modulators
+// that die faster than the carrier.
+// ---------------------------------------------------------------------------
+
+export const MALLETS: readonly Preset[] = [
+  makePatch('MARIMBA', 'mallets', 0, 2, [
+    op(1, 0, 80, MAL_MOD, {}),
+    op(4, 0, 72, MAL_MOD, {}),
+    op(10, 0, 64, MAL_MOD, {}),
+    op(1, 0, 94, MAL_HARD, { velSens: 4 }),
+    op(1, 0, 70, MAL_HARD, {}),
+    op(1, 50, 86, MAL_SOFT, { velSens: 4 }),
+  ]),
+  makePatch(
+    'VIBRAPHONE',
+    'mallets',
+    1,
+    2,
+    [
+      op(1, 0, 78, MAL_MOD, {}),
+      op(4, 0, 70, MAL_MOD, {}),
+      op(2, 0, 62, MAL_MOD, {}),
+      op(1, 0, 94, MAL_RING, { velSens: 3 }),
+      op(1, 0, 76, MAL_MOD, {}),
+      op(1, 50, 86, MAL_RING, { detune: 1 }),
+    ],
+    { lfo: { speed: 64, delay: 8, pmd: 6, amd: 26, waveform: 3 } },
+  ),
+  makePatch(
+    'XYLOPHONE',
+    'mallets',
+    2,
+    3,
+    [
+      op(1, 0, 82, MAL_MOD, {}),
+      op(7, 0, 70, MAL_MOD, {}),
+      op(1, 0, 94, MAL_HARD, { velSens: 5 }),
+      op(3, 0, 64, MAL_MOD, {}),
+      op(5, 0, 68, MAL_MOD, {}),
+      op(2, 0, 86, MAL_MOD, { velSens: 4 }),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch(
+    'GLOCKEN',
+    'mallets',
+    3,
+    1,
+    [
+      op(1, 0, 80, MAL_MOD, {}),
+      op(5, 0, 68, MAL_MOD, {}),
+      op(1, 0, 94, MAL_TINE, { velSens: 5 }),
+      op(3, 0, 62, MAL_MOD, {}),
+      op(8, 0, 64, MAL_MOD, {}),
+      op(4, 0, 84, MAL_RING, { velSens: 4 }),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch(
+    'CELESTA',
+    'mallets',
+    4,
+    1,
+    [
+      op(1, 0, 80, MAL_MOD, {}),
+      op(1, 0, 94, MAL_TINE, { velSens: 4 }),
+      op(3, 0, 68, MAL_MOD, {}),
+      op(2, 0, 84, MAL_RING, {}),
+      op(5, 0, 62, MAL_MOD, {}),
+      op(4, 0, 82, MAL_SOFT, { detune: 1 }),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch('KALIMBA', 'mallets', 5, 2, [
+    op(1, 0, 80, MAL_MOD, {}),
+    op(1, 0, 92, MAL_HARD, { velSens: 4 }),
+    op(2, 0, 68, MAL_MOD, {}),
+    op(2, 0, 84, MAL_SOFT, { detune: 1 }),
+    op(3, 0, 62, MAL_MOD, {}),
+    op(4, 0, 80, MAL_RING, {}),
+  ]),
+  makePatch('BALAFON', 'mallets', 6, 2, [
+    op(1, 0, 80, MAL_MOD, {}),
+    op(3, 0, 72, MAL_MOD, {}),
+    op(5, 0, 66, MAL_MOD, {}),
+    op(1, 0, 94, MAL_HARD, { velSens: 5 }),
+    op(2, 0, 68, MAL_MOD, {}),
+    op(3, 0, 86, MAL_MOD, { velSens: 4 }),
+  ]),
+  makePatch('STEEL PAN', 'mallets', 7, 3, [
+    op(1, 0, 82, MAL_MOD, {}),
+    op(4, 0, 72, MAL_MOD, {}),
+    op(8, 0, 64, MAL_MOD, {}),
+    op(1, 0, 94, MAL_RING, { velSens: 4 }),
+    op(2, 0, 70, MAL_MOD, {}),
+    op(2, 50, 84, MAL_SOFT, { detune: 1 }),
+  ]),
+  makePatch(
+    'LOG DRUM',
+    'mallets',
+    8,
+    2,
+    [
+      op(1, 0, 80, MAL_MOD, {}),
+      op(2, 0, 74, MAL_MOD, {}),
+      op(5, 0, 66, MAL_MOD, {}),
+      op(1, 0, 92, MAL_HARD, { velSens: 5 }),
+      op(3, 0, 64, MAL_MOD, {}),
+      op(1, 50, 84, MAL_SOFT, {}),
+    ],
+    { transpose: -12 },
+  ),
+  makePatch(
+    'CHIME BAR',
+    'mallets',
+    9,
+    2,
+    [
+      op(1, 0, 78, MAL_MOD, {}),
+      op(3, 0, 70, MAL_MOD, {}),
+      op(1, 0, 94, MAL_RING, { velSens: 4 }),
+      op(4, 0, 62, MAL_MOD, {}),
+      op(5, 0, 64, MAL_MOD, {}),
+      op(3, 0, 84, MAL_TINE, { velSens: 4 }),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch('GONG TREE', 'mallets', 10, 4, [
+    op(1, 0, 84, MAL_MOD, {}),
+    op(7, 0, 74, MAL_MOD, {}),
+    op(1, 0, 94, MAL_RING, { velSens: 4 }),
+    op(4, 0, 66, MAL_MOD, {}),
+    op(9, 0, 66, MAL_MOD, {}),
+    op(2, 50, 84, MAL_HARD, { velSens: 4 }),
+  ]),
+  makePatch('SLATE BAR', 'mallets', 11, 3, [
+    op(1, 0, 82, MAL_MOD, {}),
+    op(5, 0, 72, MAL_MOD, {}),
+    op(3, 0, 68, MAL_MOD, {}),
+    op(1, 0, 94, MAL_HARD, { velSens: 5 }),
+    op(8, 0, 64, MAL_MOD, {}),
+    op(2, 50, 86, MAL_MOD, { velSens: 4 }),
+  ]),
+  makePatch('BAMBOO', 'mallets', 12, 2, [
+    op(1, 0, 80, MAL_MOD, {}),
+    op(3, 0, 72, MAL_MOD, {}),
+    op(6, 0, 64, MAL_MOD, {}),
+    op(1, 0, 92, MAL_HARD, { velSens: 5 }),
+    op(2, 0, 68, MAL_MOD, {}),
+    op(4, 0, 84, MAL_SOFT, { detune: 1 }),
+  ]),
+  makePatch(
+    'TUNED LOG',
+    'mallets',
+    13,
+    1,
+    [
+      op(1, 0, 78, MAL_MOD, {}),
+      op(2, 0, 72, MAL_MOD, {}),
+      op(5, 0, 62, MAL_MOD, {}),
+      op(1, 0, 92, MAL_RING, { velSens: 4 }),
+      op(3, 0, 66, MAL_MOD, {}),
+      op(1, 50, 86, MAL_HARD, {}),
+    ],
+    { transpose: -12 },
+  ),
+  makePatch(
+    'BELL BAR',
+    'mallets',
+    14,
+    2,
+    [
+      op(1, 0, 80, MAL_MOD, {}),
+      op(4, 0, 72, MAL_MOD, {}),
+      op(7, 0, 64, MAL_MOD, {}),
+      op(1, 0, 94, MAL_TINE, { velSens: 4 }),
+      op(2, 0, 74, MAL_MOD, {}),
+      op(3, 0, 86, MAL_RING, { velSens: 4 }),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch('HARD TINE', 'mallets', 26, 3, [
+    op(1, 0, 80, MAL_MOD, {}),
+    op(5, 0, 70, MAL_MOD, {}),
+    op(1, 0, 94, MAL_TINE, { velSens: 5 }),
+    op(1, 0, 86, MAL_MOD, {}),
+    op(3, 0, 84, MAL_RING, { detune: 1 }),
+    op(2, 50, 80, MAL_HARD, {}),
+  ]),
+];
+
+// ---------------------------------------------------------------------------
+// Choirs: vowel formant carriers, slow vocal attacks and gentle vibrato.
+// ---------------------------------------------------------------------------
+
+export const CHOIRS: readonly Preset[] = [
+  makePatch('VOWEL BOW', 'choirs', 4, 2, [
+    op(1, 0, 76, CHO_MOD, {}),
+    op(1, 0, 90, CHO_OOH, { velSens: 3 }),
+    op(2, 0, 66, CHO_MOD, {}),
+    op(8, 0, 74, CHO_BREATH, { detune: 1 }),
+    op(3, 0, 62, CHO_MOD, {}),
+    op(1, 0, 86, CHO_AHH, { detune: -1 }),
+  ]),
+  makePatch('OOH PAD', 'choirs', 5, 1, [
+    op(1, 0, 74, CHO_MOD, {}),
+    op(1, 0, 90, CHO_OOH, { velSens: 3 }),
+    op(2, 0, 64, CHO_MOD, {}),
+    op(4, 0, 76, CHO_OOH, { detune: 1 }),
+    op(3, 0, 60, CHO_MOD, {}),
+    op(1, 50, 84, CHO_BREATH, { detune: -1 }),
+  ]),
+  makePatch(
+    'AHH RING',
+    'choirs',
+    13,
+    2,
+    [
+      op(1, 0, 74, CHO_MOD, {}),
+      op(2, 0, 68, CHO_MOD, {}),
+      op(3, 0, 64, CHO_MOD, {}),
+      op(1, 0, 92, CHO_AHH, { velSens: 4 }),
+      op(2, 0, 66, CHO_MOD, {}),
+      op(5, 0, 84, CHO_BRIGHT, { detune: 1 }),
+    ],
+    { lfo: { speed: 44, delay: 14, pmd: 14, amd: 6, waveform: 0 } },
+  ),
+  makePatch(
+    'VOCAL SEA',
+    'choirs',
+    18,
+    0,
+    [
+      op(1, 0, 76, CHO_MOD, {}),
+      op(1, 0, 90, CHO_OOH, { velSens: 3 }),
+      op(2, 0, 84, CHO_AHH, { detune: 1 }),
+      op(1, 0, 62, CHO_MOD, {}),
+      op(3, 0, 62, CHO_MOD, {}),
+      op(4, 0, 80, CHO_BRIGHT, { detune: -1 }),
+    ],
+    { lfo: { speed: 36, delay: 18, pmd: 12, amd: 10, waveform: 1 } },
+  ),
+  makePatch(
+    'MALE CHOIR',
+    'choirs',
+    20,
+    0,
+    [
+      op(1, 0, 74, CHO_MOD, {}),
+      op(1, 0, 88, CHO_OOH, { velSens: 3 }),
+      op(2, 0, 82, CHO_BREATH, {}),
+      op(1, 0, 60, CHO_MOD, {}),
+      op(3, 0, 78, CHO_AHH, { detune: -1 }),
+      op(4, 0, 80, CHO_MOD, {}),
+    ],
+    { transpose: -12 },
+  ),
+  makePatch(
+    'ALTO VOICE',
+    'choirs',
+    21,
+    0,
+    [
+      op(1, 0, 76, CHO_MOD, {}),
+      op(1, 0, 90, CHO_AHH, { velSens: 4 }),
+      op(2, 0, 82, CHO_OOH, { detune: 1 }),
+      op(3, 0, 76, CHO_MOD, {}),
+      op(2, 0, 62, CHO_MOD, {}),
+      op(4, 0, 80, CHO_BRIGHT, {}),
+    ],
+    { lfo: { speed: 46, delay: 12, pmd: 10, amd: 6, waveform: 0 } },
+  ),
+  makePatch(
+    'SOPRANO',
+    'choirs',
+    22,
+    0,
+    [
+      op(1, 0, 74, CHO_MOD, {}),
+      op(1, 0, 92, CHO_BRIGHT, { velSens: 4 }),
+      op(2, 0, 84, CHO_AHH, { detune: 1 }),
+      op(1, 0, 62, CHO_MOD, {}),
+      op(3, 0, 78, CHO_OOH, { detune: -1 }),
+      op(5, 0, 82, CHO_BREATH, {}),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch('TENOR VOX', 'choirs', 23, 0, [
+    op(1, 0, 74, CHO_MOD, {}),
+    op(1, 0, 90, CHO_AHH, { velSens: 3 }),
+    op(2, 0, 84, CHO_OOH, { detune: 1 }),
+    op(3, 0, 76, CHO_BREATH, {}),
+    op(4, 0, 72, CHO_MOD, { detune: -1 }),
+    op(1, 50, 80, CHO_BRIGHT, {}),
+  ]),
+  makePatch('HUM CHOIR', 'choirs', 24, 0, [
+    op(1, 0, 76, CHO_MOD, {}),
+    op(1, 0, 88, CHO_OOH, { velSens: 3 }),
+    op(2, 0, 82, CHO_BREATH, { detune: 1 }),
+    op(3, 0, 74, CHO_AHH, {}),
+    op(4, 0, 70, CHO_MOD, { detune: -1 }),
+    op(5, 0, 78, CHO_OOH, {}),
+  ]),
+  makePatch('HYMN', 'choirs', 25, 0, [
+    op(1, 0, 76, CHO_MOD, {}),
+    op(2, 0, 68, CHO_MOD, {}),
+    op(1, 0, 90, CHO_AHH, { velSens: 3 }),
+    op(1, 0, 62, CHO_MOD, {}),
+    op(3, 0, 78, CHO_BRIGHT, { detune: 1 }),
+    op(4, 0, 78, CHO_OOH, { detune: -1 }),
+  ]),
+  makePatch('CHANT', 'choirs', 28, 0, [
+    op(1, 0, 76, CHO_MOD, {}),
+    op(1, 0, 90, CHO_OOH, { velSens: 3 }),
+    op(2, 0, 64, CHO_MOD, {}),
+    op(2, 0, 84, CHO_BREATH, { detune: 1 }),
+    op(3, 0, 76, CHO_AHH, { detune: -1 }),
+    op(1, 50, 80, CHO_BRIGHT, {}),
+  ]),
+  makePatch(
+    'CANTOR',
+    'choirs',
+    29,
+    1,
+    [
+      op(1, 50, 82, CHO_OOH, {}),
+      op(1, 0, 74, CHO_MOD, {}),
+      op(3, 0, 62, CHO_MOD, {}),
+      op(1, 0, 90, CHO_AHH, { velSens: 4 }),
+      op(2, 0, 80, CHO_BRIGHT, { detune: 1 }),
+      op(4, 0, 76, CHO_BREATH, { detune: -1 }),
+    ],
+    { transpose: -12 },
+  ),
+  makePatch('LITANY', 'choirs', 30, 0, [
+    op(1, 0, 76, CHO_MOD, {}),
+    op(1, 0, 90, CHO_AHH, { velSens: 3 }),
+    op(2, 0, 84, CHO_OOH, { detune: 1 }),
+    op(3, 0, 78, CHO_BREATH, {}),
+    op(4, 0, 72, CHO_MOD, { detune: -1 }),
+    op(5, 0, 82, CHO_BRIGHT, {}),
+  ]),
+  makePatch(
+    'ANTHEM',
+    'choirs',
+    31,
+    0,
+    [
+      op(1, 0, 78, CHO_MOD, {}),
+      op(1, 0, 90, CHO_AHH, { velSens: 3 }),
+      op(2, 0, 86, CHO_OOH, { detune: 1 }),
+      op(3, 0, 80, CHO_BREATH, {}),
+      op(4, 0, 74, CHO_BRIGHT, { detune: -1 }),
+      op(5, 0, 84, CHO_MOD, {}),
+    ],
+    { lfo: { speed: 34, delay: 20, pmd: 10, amd: 12, waveform: 1 } },
+  ),
+  makePatch('PSALM', 'choirs', 6, 1, [
+    op(1, 0, 74, CHO_MOD, {}),
+    op(2, 0, 66, CHO_MOD, {}),
+    op(3, 0, 62, CHO_MOD, {}),
+    op(1, 0, 90, CHO_OOH, { velSens: 3 }),
+    op(2, 0, 60, CHO_MOD, {}),
+    op(4, 0, 82, CHO_AHH, { detune: 1 }),
+  ]),
+  makePatch('MADRIGAL', 'choirs', 8, 1, [
+    op(1, 0, 74, CHO_MOD, {}),
+    op(2, 0, 66, CHO_MOD, {}),
+    op(3, 0, 62, CHO_MOD, {}),
+    op(1, 0, 90, CHO_AHH, { velSens: 4 }),
+    op(1, 0, 76, CHO_MOD, {}),
+    op(3, 0, 84, CHO_BRIGHT, { detune: 1 }),
+  ]),
+];
+
+// ---------------------------------------------------------------------------
+// Percussion: pitched and clangorous hits, inharmonic ratios and high
+// feedback for attack and decay.
+// ---------------------------------------------------------------------------
+
+export const PERC: readonly Preset[] = [
+  makePatch(
+    'TAIKO',
+    'perc',
+    0,
+    6,
+    [
+      op(1, 0, 84, PC_MOD, {}),
+      op(2, 0, 76, PC_MOD, {}),
+      op(4, 0, 68, PC_MOD, {}),
+      op(1, 0, 96, PC_HIT, { velSens: 4 }),
+      op(3, 0, 64, PC_MOD, {}),
+      op(1, 50, 86, PC_HIT, { velSens: 4 }),
+    ],
+    { transpose: -12 },
+  ),
+  makePatch(
+    'TOM FLOOR',
+    'perc',
+    1,
+    5,
+    [
+      op(1, 0, 84, PC_MOD, {}),
+      op(2, 0, 74, PC_MOD, {}),
+      op(4, 0, 66, PC_MOD, {}),
+      op(1, 0, 94, PC_HIT, { velSens: 5 }),
+      op(1, 0, 82, PC_MOD, {}),
+      op(1, 50, 84, PC_SNAP, {}),
+    ],
+    { transpose: -12 },
+  ),
+  makePatch('COWBELL', 'perc', 2, 5, [
+    op(1, 0, 84, PC_MOD, {}),
+    op(7, 0, 72, PC_MOD, {}),
+    op(1, 0, 96, PC_CLANG, { velSens: 5 }),
+    op(3, 0, 66, PC_MOD, {}),
+    op(9, 0, 66, PC_MOD, {}),
+    op(2, 0, 88, PC_RING, { velSens: 4 }),
+  ]),
+  makePatch(
+    'RIM SHOT',
+    'perc',
+    3,
+    6,
+    [
+      op(1, 0, 86, PC_MOD, {}),
+      op(11, 0, 74, PC_MOD, {}),
+      op(1, 0, 96, PC_SNAP, { velSens: 5 }),
+      op(5, 0, 68, PC_MOD, {}),
+      op(13, 0, 68, PC_MOD, {}),
+      op(3, 0, 88, PC_CLANG, { velSens: 4 }),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch('SNARE', 'perc', 5, 7, [
+    op(1, 0, 86, PC_MOD, {}),
+    op(1, 0, 94, PC_HIT, { velSens: 5 }),
+    op(3, 0, 72, PC_MOD, {}),
+    op(17, 0, 84, PC_SNAP, { detune: 2 }),
+    op(5, 0, 68, PC_MOD, {}),
+    op(2, 50, 82, PC_MOD, { velSens: 4 }),
+  ]),
+  makePatch('ANVIL', 'perc', 7, 6, [
+    op(1, 0, 84, PC_MOD, {}),
+    op(7, 0, 76, PC_MOD, {}),
+    op(2, 0, 78, PC_MOD, {}),
+    op(1, 0, 96, PC_CLANG, { velSens: 5 }),
+    op(11, 0, 68, PC_MOD, {}),
+    op(4, 0, 88, PC_RING, { velSens: 4 }),
+  ]),
+  makePatch(
+    'SHAKER',
+    'perc',
+    9,
+    4,
+    [
+      op(1, 0, 80, PC_MOD, {}),
+      op(9, 0, 74, PC_MOD, {}),
+      op(1, 0, 92, PC_SNAP, { velSens: 5 }),
+      op(7, 0, 66, PC_MOD, {}),
+      op(11, 0, 68, PC_MOD, {}),
+      op(13, 0, 86, PC_MOD, { velSens: 4 }),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch('HAND CLAP', 'perc', 10, 5, [
+    op(1, 0, 84, PC_MOD, {}),
+    op(13, 0, 76, PC_MOD, {}),
+    op(1, 0, 94, PC_SNAP, { velSens: 5 }),
+    op(7, 0, 68, PC_MOD, {}),
+    op(17, 0, 68, PC_MOD, {}),
+    op(3, 50, 86, PC_MOD, { velSens: 4 }),
+  ]),
+  makePatch(
+    'TIMPANI',
+    'perc',
+    11,
+    4,
+    [
+      op(1, 0, 82, PC_MOD, {}),
+      op(2, 0, 74, PC_MOD, {}),
+      op(3, 0, 66, PC_MOD, {}),
+      op(1, 0, 94, PC_RING, { velSens: 4 }),
+      op(1, 0, 80, PC_MOD, {}),
+      op(1, 50, 86, PC_HIT, {}),
+    ],
+    { transpose: -12 },
+  ),
+  makePatch(
+    'OIL DRUM',
+    'perc',
+    13,
+    5,
+    [
+      op(1, 0, 84, PC_MOD, {}),
+      op(3, 0, 74, PC_MOD, {}),
+      op(5, 0, 68, PC_MOD, {}),
+      op(1, 0, 94, PC_CLANG, { velSens: 5 }),
+      op(4, 0, 64, PC_MOD, {}),
+      op(2, 50, 86, PC_HIT, {}),
+    ],
+    { transpose: -12 },
+  ),
+  makePatch(
+    'METAL HIT',
+    'perc',
+    15,
+    6,
+    [
+      op(1, 0, 84, PC_MOD, {}),
+      op(2, 0, 76, PC_MOD, {}),
+      op(7, 0, 70, PC_MOD, {}),
+      op(3, 0, 66, PC_MOD, {}),
+      op(11, 0, 68, PC_MOD, {}),
+      op(1, 0, 96, PC_CLANG, { velSens: 5 }),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch(
+    'WOOD HIT',
+    'perc',
+    16,
+    5,
+    [
+      op(1, 0, 84, PC_MOD, {}),
+      op(5, 0, 76, PC_MOD, {}),
+      op(2, 0, 70, PC_MOD, {}),
+      op(9, 0, 66, PC_MOD, {}),
+      op(1, 0, 82, PC_MOD, {}),
+      op(7, 0, 94, PC_SNAP, { velSens: 5 }),
+    ],
+    { transpose: 12 },
+  ),
+  makePatch('BELL PLATE', 'perc', 17, 4, [
+    op(1, 0, 82, PC_MOD, {}),
+    op(3, 0, 74, PC_MOD, {}),
+    op(6, 0, 68, PC_MOD, {}),
+    op(11, 0, 72, PC_MOD, {}),
+    op(1, 50, 80, PC_MOD, {}),
+    op(1, 0, 94, PC_RING, { velSens: 4 }),
+  ]),
+  makePatch('PING DRUM', 'perc', 19, 5, [
+    op(1, 0, 82, PC_MOD, {}),
+    op(7, 0, 74, PC_MOD, {}),
+    op(1, 0, 94, PC_HIT, { velSens: 5 }),
+    op(4, 0, 68, PC_MOD, {}),
+    op(9, 0, 84, PC_MOD, { detune: 1 }),
+    op(3, 0, 80, PC_SNAP, { velSens: 4 }),
+  ]),
+  makePatch(
+    'SLAP TOM',
+    'perc',
+    26,
+    4,
+    [
+      op(1, 0, 82, PC_MOD, {}),
+      op(9, 0, 74, PC_MOD, {}),
+      op(1, 0, 94, PC_SNAP, { velSens: 5 }),
+      op(5, 0, 68, PC_MOD, {}),
+      op(3, 0, 82, PC_HIT, { detune: 1 }),
+      op(7, 0, 80, PC_CLANG, { velSens: 4 }),
+    ],
+    { transpose: -12 },
+  ),
+  makePatch('GONG SHOT', 'perc', 27, 4, [
+    op(1, 50, 82, PC_RING, {}),
+    op(1, 0, 84, PC_MOD, {}),
+    op(7, 0, 74, PC_MOD, {}),
+    op(1, 0, 94, PC_CLANG, { velSens: 5 }),
+    op(11, 0, 68, PC_MOD, {}),
+    op(2, 0, 84, PC_HIT, { velSens: 4 }),
+  ]),
+];
+
+// ---------------------------------------------------------------------------
+// Sweeps: slow attacks, pitch envelopes and LFO modulation for risers,
+// sirens and drifting texture beds.
+// ---------------------------------------------------------------------------
+
+export const SWEEPS: readonly Preset[] = [
+  makePatch(
+    'RISER',
+    'sweeps',
+    0,
+    5,
+    [
+      op(1, 0, 82, SW_MOD, {}),
+      op(2, 0, 76, SW_MOD, {}),
+      op(3, 0, 68, SW_MOD, {}),
+      op(1, 0, 94, SW_RISE, { velSens: 3 }),
+      op(4, 0, 64, SW_MOD, {}),
+      op(2, 0, 88, SW_RISE, { velSens: 3 }),
+    ],
+    {
+      pitchEnv: {
+        r1: 86,
+        r2: 70,
+        r3: 60,
+        r4: 70,
+        l1: 56,
+        l2: 72,
+        l3: 78,
+        l4: 50,
+      },
+      lfo: { speed: 24, delay: 0, pmd: 8, amd: 10, waveform: 4 },
+    },
+  ),
+  makePatch(
+    'FALLER',
+    'sweeps',
+    1,
+    5,
+    [
+      op(1, 0, 82, SW_MOD, {}),
+      op(2, 0, 74, SW_MOD, {}),
+      op(3, 0, 68, SW_MOD, {}),
+      op(1, 0, 94, SW_TAIL, { velSens: 3 }),
+      op(1, 0, 80, SW_MOD, {}),
+      op(2, 50, 86, SW_TAIL, { velSens: 3 }),
+    ],
+    {
+      pitchEnv: {
+        r1: 88,
+        r2: 72,
+        r3: 62,
+        r4: 70,
+        l1: 62,
+        l2: 46,
+        l3: 44,
+        l4: 50,
+      },
+      lfo: { speed: 20, delay: 0, pmd: 8, amd: 12, waveform: 4 },
+    },
+  ),
+  makePatch(
+    'WARP TIDE',
+    'sweeps',
+    2,
+    4,
+    [
+      op(1, 0, 82, SW_MOD, {}),
+      op(3, 0, 74, SW_MOD, {}),
+      op(1, 0, 92, SW_DRIFT, { velSens: 3 }),
+      op(5, 0, 66, SW_MOD, {}),
+      op(7, 0, 64, SW_MOD, {}),
+      op(2, 0, 86, SW_RISE, { velSens: 3 }),
+    ],
+    { lfo: { speed: 32, delay: 6, pmd: 18, amd: 8, waveform: 5 } },
+  ),
+  makePatch(
+    'ORBITER',
+    'sweeps',
+    3,
+    4,
+    [
+      op(1, 0, 82, SW_MOD, {}),
+      op(4, 0, 74, SW_MOD, {}),
+      op(1, 0, 94, SW_RISE, { velSens: 3 }),
+      op(7, 0, 66, SW_MOD, {}),
+      op(9, 0, 68, SW_MOD, {}),
+      op(3, 0, 86, SW_DRIFT, { velSens: 3 }),
+    ],
+    {
+      pitchEnv: {
+        r1: 80,
+        r2: 66,
+        r3: 58,
+        r4: 66,
+        l1: 54,
+        l2: 68,
+        l3: 60,
+        l4: 50,
+      },
+      lfo: { speed: 38, delay: 4, pmd: 20, amd: 8, waveform: 5 },
+    },
+  ),
+  makePatch(
+    'SIREN CALL',
+    'sweeps',
+    4,
+    5,
+    [
+      op(1, 0, 84, SW_MOD, {}),
+      op(1, 0, 94, SW_ALARM, { velSens: 3 }),
+      op(3, 0, 74, SW_MOD, {}),
+      op(2, 0, 88, SW_ALARM, { detune: 1 }),
+      op(5, 0, 66, SW_MOD, {}),
+      op(3, 0, 86, SW_RISE, { detune: -1 }),
+    ],
+    {
+      transpose: 12,
+      lfo: { speed: 18, delay: 0, pmd: 34, amd: 4, waveform: 0 },
+    },
+  ),
+  makePatch(
+    'ALARM BELL',
+    'sweeps',
+    5,
+    5,
+    [
+      op(1, 0, 84, SW_MOD, {}),
+      op(1, 0, 94, SW_ALARM, { velSens: 3 }),
+      op(2, 0, 76, SW_MOD, {}),
+      op(2, 0, 88, SW_DRIFT, { detune: 1 }),
+      op(3, 0, 68, SW_MOD, {}),
+      op(4, 0, 86, SW_ALARM, {}),
+    ],
+    {
+      transpose: 12,
+      lfo: { speed: 22, delay: 0, pmd: 30, amd: 6, waveform: 2 },
+    },
+  ),
+  makePatch(
+    'WIND UP',
+    'sweeps',
+    6,
+    4,
+    [
+      op(1, 0, 82, SW_MOD, {}),
+      op(2, 0, 74, SW_MOD, {}),
+      op(3, 0, 68, SW_MOD, {}),
+      op(1, 0, 94, SW_RISE, { velSens: 3 }),
+      op(2, 0, 64, SW_MOD, {}),
+      op(2, 0, 86, SW_DRIFT, { velSens: 3 }),
+    ],
+    {
+      pitchEnv: {
+        r1: 92,
+        r2: 74,
+        r3: 62,
+        r4: 68,
+        l1: 58,
+        l2: 70,
+        l3: 80,
+        l4: 50,
+      },
+    },
+  ),
+  makePatch(
+    'DEEP DIVE',
+    'sweeps',
+    7,
+    4,
+    [
+      op(1, 0, 82, SW_MOD, {}),
+      op(2, 0, 74, SW_MOD, {}),
+      op(4, 0, 68, SW_MOD, {}),
+      op(1, 0, 94, SW_TAIL, { velSens: 3 }),
+      op(3, 0, 64, SW_MOD, {}),
+      op(2, 0, 86, SW_RISE, { velSens: 3 }),
+    ],
+    {
+      pitchEnv: {
+        r1: 86,
+        r2: 70,
+        r3: 60,
+        r4: 66,
+        l1: 64,
+        l2: 48,
+        l3: 42,
+        l4: 50,
+      },
+    },
+  ),
+  makePatch(
+    'SWEEP ARC',
+    'sweeps',
+    8,
+    4,
+    [
+      op(1, 0, 84, SW_MOD, {}),
+      op(3, 0, 76, SW_MOD, {}),
+      op(5, 0, 68, SW_MOD, {}),
+      op(1, 0, 94, SW_RISE, { velSens: 3 }),
+      op(2, 0, 64, SW_MOD, {}),
+      op(4, 0, 86, SW_MOD, { velSens: 3 }),
+    ],
+    { lfo: { speed: 14, delay: 0, pmd: 22, amd: 12, waveform: 4 } },
+  ),
+  makePatch(
+    'PLASMA',
+    'sweeps',
+    9,
+    5,
+    [
+      op(1, 0, 84, SW_MOD, {}),
+      op(2, 0, 76, SW_MOD, {}),
+      op(1, 0, 94, SW_RISE, { velSens: 3 }),
+      op(1, 0, 82, SW_MOD, {}),
+      op(7, 0, 68, SW_MOD, {}),
+      op(3, 0, 86, SW_DRIFT, { velSens: 3 }),
+    ],
+    { lfo: { speed: 42, delay: 0, pmd: 16, amd: 16, waveform: 5 } },
+  ),
+  makePatch(
+    'DRIFT BED',
+    'sweeps',
+    10,
+    3,
+    [
+      op(1, 0, 82, SW_MOD, {}),
+      op(4, 0, 74, SW_MOD, {}),
+      op(1, 0, 92, SW_DRIFT, { velSens: 3 }),
+      op(3, 0, 68, SW_MOD, {}),
+      op(5, 0, 66, SW_MOD, {}),
+      op(7, 0, 86, SW_RISE, { velSens: 3 }),
+    ],
+    { lfo: { speed: 16, delay: 8, pmd: 14, amd: 10, waveform: 4 } },
+  ),
+  makePatch(
+    'SOAR',
+    'sweeps',
+    11,
+    4,
+    [
+      op(1, 0, 84, SW_MOD, {}),
+      op(5, 0, 76, SW_MOD, {}),
+      op(3, 0, 68, SW_MOD, {}),
+      op(1, 0, 94, SW_RISE, { velSens: 3 }),
+      op(1, 0, 80, SW_MOD, {}),
+      op(2, 50, 86, SW_DRIFT, { velSens: 3 }),
+    ],
+    {
+      transpose: 12,
+      pitchEnv: {
+        r1: 90,
+        r2: 72,
+        r3: 60,
+        r4: 66,
+        l1: 52,
+        l2: 64,
+        l3: 72,
+        l4: 50,
+      },
+    },
+  ),
+  makePatch(
+    'GALAXY',
+    'sweeps',
+    12,
+    4,
+    [
+      op(1, 0, 82, SW_MOD, {}),
+      op(3, 0, 74, SW_MOD, {}),
+      op(5, 0, 68, SW_MOD, {}),
+      op(1, 0, 94, SW_DRIFT, { velSens: 3 }),
+      op(2, 0, 66, SW_MOD, {}),
+      op(4, 0, 86, SW_RISE, { velSens: 3 }),
+    ],
+    { lfo: { speed: 26, delay: 10, pmd: 18, amd: 14, waveform: 5 } },
+  ),
+  makePatch(
+    'HALO',
+    'sweeps',
+    13,
+    4,
+    [
+      op(1, 0, 84, SW_MOD, {}),
+      op(2, 0, 74, SW_MOD, {}),
+      op(4, 0, 68, SW_MOD, {}),
+      op(1, 0, 94, SW_RISE, { velSens: 3 }),
+      op(2, 0, 64, SW_MOD, {}),
+      op(3, 0, 86, SW_DRIFT, { velSens: 3 }),
+    ],
+    { lfo: { speed: 30, delay: 6, pmd: 14, amd: 18, waveform: 4 } },
+  ),
+  makePatch(
+    'BUBBLE',
+    'sweeps',
+    14,
+    4,
+    [
+      op(1, 0, 82, SW_MOD, {}),
+      op(2, 0, 76, SW_MOD, {}),
+      op(4, 0, 66, SW_MOD, {}),
+      op(1, 0, 94, SW_DRIFT, { velSens: 3 }),
+      op(7, 0, 64, SW_MOD, {}),
+      op(2, 50, 86, SW_RISE, { velSens: 3 }),
+    ],
+    {
+      pitchEnv: {
+        r1: 88,
+        r2: 72,
+        r3: 60,
+        r4: 68,
+        l1: 54,
+        l2: 66,
+        l3: 70,
+        l4: 50,
+      },
+      lfo: { speed: 48, delay: 0, pmd: 20, amd: 10, waveform: 1 },
+    },
+  ),
+  makePatch(
+    'FUMES',
+    'sweeps',
+    31,
+    5,
+    [
+      op(1, 0, 84, SW_MOD, {}),
+      op(1, 0, 90, SW_RISE, { velSens: 3 }),
+      op(2, 0, 86, SW_DRIFT, { detune: 1 }),
+      op(3, 0, 80, SW_MOD, {}),
+      op(4, 0, 76, SW_ALARM, { detune: -1 }),
+      op(5, 0, 84, SW_RISE, {}),
+    ],
+    { lfo: { speed: 28, delay: 4, pmd: 18, amd: 16, waveform: 4 } },
+  ),
+];

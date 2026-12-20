@@ -465,7 +465,7 @@ describe('Lcd PRESETS page', () => {
     const html = renderToStaticMarkup(<Lcd page="PRESETS" state={state} />);
     expect(html).toContain('data-page="PRESETS"');
     expect(html).toContain('data-bank="1"');
-    expect(html).toContain('data-field="bank">1/4<');
+    expect(html).toContain('data-field="bank">1/8<');
     expect(html).toContain('data-field="slot">1<');
     expect(html.split('data-slot-index="').length - 1).toBe(32);
     // Literal known preset from the clean-room bank (slot 0) and the selection.
@@ -506,7 +506,7 @@ describe('Lcd PRESETS page', () => {
     const state = stubState('PRESETS', {}, { selectedSlot: 33 });
     const html = renderToStaticMarkup(<Lcd page="PRESETS" state={state} />);
     expect(html).toContain('data-bank="2"');
-    expect(html).toContain('data-field="bank">2/4<');
+    expect(html).toContain('data-field="bank">2/8<');
     expect(html).toContain('data-field="slot">2<');
     expect(PRESETS[33].name).toBe('MALLET BED');
     expect(html).toContain('>MALLET BED<');

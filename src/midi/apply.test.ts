@@ -52,9 +52,9 @@ describe('applyMidiAction: program change', () => {
     expect(actions.at(-1)).toEqual({ type: 'selectPreset', slot: 127 });
     // Out-of-range slots clamp into the preset bank.
     expect(
-      applyMidiAction({ type: 'programChange', slot: 200 }, dispatch),
+      applyMidiAction({ type: 'programChange', slot: 300 }, dispatch),
     ).toBeNull();
-    expect(actions.at(-1)).toEqual({ type: 'selectPreset', slot: 127 });
+    expect(actions.at(-1)).toEqual({ type: 'selectPreset', slot: 255 });
   });
 });
 

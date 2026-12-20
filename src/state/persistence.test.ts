@@ -553,7 +553,7 @@ describe('persistence: clamping on load', () => {
     });
 
     expect(loaded.state.userPresets).toEqual([
-      { slot: 127, name: 'INIT VOICE', patch: EXPECTED_EDIT_DEFAULT },
+      { slot: 255, name: 'INIT VOICE', patch: EXPECTED_EDIT_DEFAULT },
     ]);
   });
 
