@@ -5,7 +5,7 @@ FM-1 ships as a static SPA on Netlify, built from GitHub `maverock24/fm1-web`.
 | Item | Value |
 | --- | --- |
 | GitHub repo | https://github.com/maverock24/fm1-web (public, branch `main`) |
-| Netlify site | `fm1-web` |
+| Netlify site | `fm1-web` (team Hopi), admin https://app.netlify.com/projects/fm1-web |
 | Production URL | https://fm1-web.netlify.app |
 
 ## One command
@@ -47,20 +47,24 @@ single Netlify team (27.31.0) `sites:create` resolves the team itself.
 
 ## What the first deploy confirmed about `netlify.toml`
 
-The first production deploy validated the `netlify.toml` syntax on Netlify's
-side:
+The first production deploy (2026-12-20, commit `4678b64`) created the site
+with `sites:create --name fm1-web`, linked `.netlify/state.json`, and validated
+the `netlify.toml` syntax on Netlify's side. Measured with headless Chromium
+from `/tmp`, not curl (blocked on this host):
 
-- SPA fallback: `[[redirects]] from = "/*" to = "/index.html" status = 200`.
-  A deep path such as `/foo/bar` returns `200` with the app HTML, not a 404 or
-  a 301.
-- `Cache-Control: public, max-age=31536000, immutable` on `/assets/*`.
-- `Cache-Control: public, max-age=0, must-revalidate` on `/index.html`.
-- Security headers on `/*`: `X-Frame-Options: DENY`,
-  `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: strict-origin-when-cross-origin`.
-- `[build]` uses `npm run build` with publish dir `dist`; the deploy still
-  passes `--dir=dist` so the local build that `npm run check` gated is what
-  gets uploaded.
+- `[build]` `command = "npm run build"` ran during `netlify deploy` before
+  upload; the publish dir `dist` and `--dir=dist` hold the same build that
+  `npm run check` gated.
+- SPA fallback: `[[redirects]] from = "/*" to = "/index.html" status = 200`
+  is active. `GET /foo/bar` returned `200` and rendered the `FM-1` heading and
+  all 27 keys, not a 404 or a 301.
+- `Cache-Control: public,max-age=31536000,immutable` on hashed assets
+  (`/assets/index-CLGsx1gs.js`, `/assets/index-CXX40L4w.css`).
+- `Cache-Control: public,max-age=0,must-revalidate` on `/` and `/index.html`.
+- Security headers on `/`, `/index.html`, `/foo/bar` and `/assets/*`:
+  `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`. No
+  `Content-Security-Policy` header is set because `netlify.toml` defines none.
 
 ## Verifying a deploy
 
@@ -75,8 +79,8 @@ browser or the `web_url_read` tool, or a one-off Playwright script:
    `X-Content-Type-Options: nosniff`,
    `Referrer-Policy: strict-origin-when-cross-origin`, and
    `Cache-Control: public, max-age=0, must-revalidate` on `/index.html`.
-4. Check response headers on the hashed bundle under `/assets/*.js`:
-   `Cache-Control: public, max-age=31536000, immutable`.
+4. Check response headers on the hashed bundle under `/assets/*.js` and
+   `/assets/*.css`: `Cache-Control: public, max-age=31536000, immutable`.
 
 ## Re-deploying after a change
 
