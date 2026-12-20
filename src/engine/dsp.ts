@@ -1,0 +1,237 @@
+// Pure DSP kernel for fm1-web: a deterministic function of the patch, the
+// effects chain, the arpeggiator and sequencer configuration, the queued
+// engine events and the caller-supplied sample rate. No Web Audio, no DOM, no
+// timers and no Math.random: every clock runs on the sample frame counter.
+
+import { Allocator } from './allocator.ts';
+import type { VoiceSnapshot } from './allocator.ts';
+import { Arpeggiator } from './arp.ts';
+import type { ArpConfig, ArpEvent } from './arp.ts';
+import { renderEffects } from './effects.ts';
+import { SEQ_STEPS, Sequencer } from './seq.ts';
+import type { SeqEvent } from './seq.ts';
+import type {
+  ArpPatch,
+  EffectsPatch,
+  EngineEvent,
+  Patch,
+  SeqPatch,
+} from './types.ts';
+
+interface QueuedEvent {
+  frame: number;
+  event: EngineEvent;
+}
+
+function toArpConfig(patch: ArpPatch): ArpConfig {
+  return {
+    mode: patch.mode,
+    octave: patch.octave,
+    gate: patch.gate,
+    tempo: patch.tempo,
+    swing: patch.swing,
+  };
+}
+
+function seqConfigOf(patch: SeqPatch): {
+  bank: number;
+  steps: SeqPatch['steps'];
+} {
+  return { bank: patch.bank, steps: patch.steps };
+}
+
+function sanitizeSampleRate(sampleRate: number): number {
+  if (!Number.isFinite(sampleRate) || sampleRate <= 0) return 44100;
+  return sampleRate;
+}
+
+function finiteFrame(value: number): number {
+  return Number.isFinite(value) ? Math.floor(value) : 0;
+}
+
+export class Kernel {
+  private readonly sampleRate: number;
+  private patch: Patch;
+  private effects: EffectsPatch;
+  private allocator: Allocator;
+  private readonly arp: Arpeggiator;
+  private readonly seq: Sequencer;
+  private queue: QueuedEvent[] = [];
+  private master = 1;
+
+  constructor(
+    sampleRate: number,
+    patch: Patch,
+    effects: EffectsPatch,
+    arp: ArpPatch,
+    seq: SeqPatch,
+  ) {
+    this.sampleRate = sanitizeSampleRate(sampleRate);
+    this.patch = patch;
+    this.effects = effects;
+    this.allocator = new Allocator(this.patch, this.sampleRate);
+    this.arp = new Arpeggiator(toArpConfig(arp), this.sampleRate, 0);
+    this.seq = new Sequencer(seqConfigOf(seq), this.sampleRate, 0);
+  }
+
+  /** Queue an event; events with equal frames keep their arrival order. */
+  handleEvent(ev: EngineEvent): void {
+    const frame = finiteFrame(ev.frame);
+    let i = this.queue.length;
+    while (i > 0 && this.queue[i - 1].frame > frame) i -= 1;
+    this.queue.splice(i, 0, { frame, event: ev });
+  }
+
+  /** Master output level, 1 by default; clamped to 0..1. */
+  setMasterLevel(level: number): void {
+    if (!Number.isFinite(level)) return;
+    this.master = Math.min(1, Math.max(0, level));
+  }
+
+  get masterLevel(): number {
+    return this.master;
+  }
+
+  /** Snapshots of the active voices, ordered by slot. */
+  getVoices(): VoiceSnapshot[] {
+    return this.allocator.getVoices();
+  }
+
+  /**
+   * Render `frames` samples starting at absolute frame `currentFrame`.
+   * Queued events are applied at their exact frame; events already in the
+   * past are applied at `currentFrame`. Arp and seq clocks advance on the
+   * same frame counter. The mono mix runs through the effects chain, the
+   * master level, and the same samples go to both output channels.
+   */
+  renderInto(
+    left: Float32Array,
+    right: Float32Array,
+    frames: number,
+    currentFrame: number,
+  ): void {
+    const count = Math.max(0, Math.floor(frames));
+    if (count === 0) return;
+    const start = finiteFrame(currentFrame);
+    const end = start + count;
+    const mono = new Float32Array(count);
+    let pos = 0;
+    let frame = start;
+
+    while (pos < count) {
+      this.applyDue(frame);
+
+      let next = end;
+      if (this.queue.length > 0) {
+        const f = Math.max(frame + 1, this.queue[0].frame);
+        if (f < next) next = f;
+      }
+      const arpNext = this.arp.nextEvent();
+      if (arpNext !== undefined) {
+        const f = Math.max(frame + 1, finiteFrame(arpNext.frame));
+        if (f < next) next = f;
+      }
+      const seqNext = this.seq.nextEvent();
+      if (seqNext !== undefined) {
+        const f = Math.max(frame + 1, finiteFrame(seqNext.frame));
+        if (f < next) next = f;
+      }
+      if (next <= frame) next = frame + 1;
+      if (next > end) next = end;
+
+      let len = next - frame;
+      if (len > count - pos) len = count - pos;
+      if (len < 1) len = 1;
+      const segment = this.allocator.render(len);
+      for (let i = 0; i < len; i++) {
+        mono[pos + i] = segment[i];
+      }
+      pos += len;
+      frame += len;
+    }
+
+    const processed = renderEffects(mono, this.effects, this.sampleRate);
+    for (let i = 0; i < count; i++) {
+      let sample = processed[i];
+      if (!Number.isFinite(sample)) sample = 0;
+      if (this.master !== 1) sample *= this.master;
+      if (sample === 0) sample = 0;
+      left[i] = sample;
+      right[i] = sample;
+    }
+  }
+
+  /** Apply every queued event and clock event due at `frame`. */
+  private applyDue(frame: number): void {
+    while (this.queue.length > 0 && this.queue[0].frame <= frame) {
+      const queued = this.queue.shift();
+      if (queued !== undefined) this.applyEvent(queued.event, frame);
+    }
+
+    const arpEvents = this.arp.advanceUntil(frame);
+    for (const ev of arpEvents) this.applyArpEvent(ev, frame);
+
+    const seqEvents = this.seq.advanceUntil(frame);
+    for (const ev of seqEvents) this.applySeqEvent(ev, frame);
+  }
+
+  private applyArpEvent(ev: ArpEvent, frame: number): void {
+    const at = ev.frame <= frame ? frame : finiteFrame(ev.frame);
+    if (ev.on) this.allocator.noteOn(ev.note, ev.velocity, at);
+    else this.allocator.noteOff(ev.note, at);
+  }
+
+  private applySeqEvent(ev: SeqEvent, frame: number): void {
+    const at = ev.frame <= frame ? frame : finiteFrame(ev.frame);
+    if (ev.on) this.allocator.noteOn(ev.note, ev.velocity, at);
+    else this.allocator.noteOff(ev.note, at);
+  }
+
+  private applyEvent(ev: EngineEvent, frame: number): void {
+    switch (ev.type) {
+      case 'noteOn':
+        if (this.arp.mode !== 6) this.arp.noteOn(ev.note, frame, ev.velocity);
+        else this.allocator.noteOn(ev.note, ev.velocity, frame);
+        break;
+      case 'noteOff':
+        if (this.arp.mode !== 6) this.arp.noteOff(ev.note, frame);
+        else this.allocator.noteOff(ev.note, frame);
+        break;
+      case 'sustain':
+        this.allocator.sustain(ev.value, frame);
+        break;
+      case 'setPatch':
+        this.patch = ev.patch;
+        // Allocator holds an immutable patch reference; rebuild it so new
+        // notes use the new voice parameters.
+        this.replaceAllocator();
+        break;
+      case 'setEffects':
+        this.effects = ev.effects;
+        break;
+      case 'arp':
+        this.arp.setConfig(toArpConfig(ev.arp));
+        break;
+      case 'seq':
+        this.applySeqPatch(ev.seq);
+        break;
+      case 'transport':
+        if (ev.running) this.seq.start(frame);
+        else this.seq.stop(frame);
+        break;
+    }
+  }
+
+  private replaceAllocator(): void {
+    this.allocator = new Allocator(this.patch, this.sampleRate);
+  }
+
+  private applySeqPatch(patch: SeqPatch): void {
+    this.seq.setBank(patch.bank);
+    for (let i = 0; i < SEQ_STEPS; i++) {
+      const step = patch.steps[i];
+      if (step) this.seq.setStep(i, step.note, step.velocity);
+      else this.seq.setStep(i, null);
+    }
+  }
+}

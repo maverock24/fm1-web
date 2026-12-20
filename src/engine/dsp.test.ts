@@ -1,0 +1,362 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { sixteenthStepFrames } from './arp.ts';
+import { Kernel } from './dsp.ts';
+import { defaultPatch } from './patch.ts';
+import type {
+  ArpPatch,
+  EffectsPatch,
+  SeqPatch,
+  SeqStep,
+} from './types.ts';
+
+function silentEffects(): EffectsPatch {
+  return {
+    filter: { on: false, type: 'lp', cutoff: 0, q: 1 },
+    reverb: { on: false, type: 'room', decay: 0, mix: 0 },
+    delay: { on: false, decay: 0, rate: 0, mix: 0 },
+    distortion: { on: false, gain: 0, tone: 0, level: 100 },
+    chorus: { on: false, freq: 0, depth: 0, mix: 0 },
+    phaser: { on: false, freq: 0, depth: 0, mix: 0 },
+  };
+}
+
+function activeEffects(): EffectsPatch {
+  const fx = silentEffects();
+  fx.filter = { on: true, type: 'lp', cutoff: 80, q: 2 };
+  fx.reverb = { on: true, type: 'room', decay: 40, mix: 20 };
+  fx.delay = { on: true, decay: 30, rate: 50, mix: 20 };
+  fx.distortion = { on: true, gain: 30, tone: 60, level: 80 };
+  fx.chorus = { on: true, freq: 30, depth: 30, mix: 20 };
+  fx.phaser = { on: true, freq: 30, depth: 30, mix: 20 };
+  return fx;
+}
+
+function offArp(): ArpPatch {
+  return { mode: 'off', octave: 1, gate: 50, tempo: 120, swing: false };
+}
+
+function restSeq(): SeqPatch {
+  return {
+    bank: 0,
+    steps: Array.from({ length: 16 }, () => ({
+      note: null,
+      velocity: 100,
+    })),
+  };
+}
+
+function makeKernel(
+  sampleRate: number,
+  effects: EffectsPatch = silentEffects(),
+  arp: ArpPatch = offArp(),
+  seq: SeqPatch = restSeq(),
+): Kernel {
+  return new Kernel(sampleRate, defaultPatch(), effects, arp, seq);
+}
+
+function renderRange(
+  kernel: Kernel,
+  currentFrame: number,
+  frames: number,
+): { left: Float32Array; right: Float32Array } {
+  const left = new Float32Array(frames);
+  const right = new Float32Array(frames);
+  kernel.renderInto(left, right, frames, currentFrame);
+  return { left, right };
+}
+
+function allZero(samples: Float32Array): boolean {
+  for (let i = 0; i < samples.length; i++) {
+    if (!Object.is(samples[i], 0)) return false;
+  }
+  return true;
+}
+
+function bytesOf(samples: Float32Array): Uint8Array {
+  return new Uint8Array(
+    samples.buffer,
+    samples.byteOffset,
+    samples.byteLength,
+  );
+}
+
+describe.each([44100, 48000])('Kernel at %i Hz', (sampleRate) => {
+  it('starts a noteOn at its exact frame (1000) with silence before it', () => {
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({ type: 'noteOn', frame: 1000, note: 69, velocity: 127 });
+    const frames = 4096;
+    const { left, right } = renderRange(kernel, 0, frames);
+
+    expect(allZero(left.subarray(0, 1000))).toBe(true);
+    let firstNonZero = -1;
+    for (let i = 1000; i < frames; i++) {
+      if (left[i] !== 0) {
+        firstNonZero = i;
+        break;
+      }
+    }
+    expect(firstNonZero).toBeGreaterThanOrEqual(1000);
+    expect(firstNonZero).toBeLessThanOrEqual(1001);
+    expect(bytesOf(left)).toEqual(bytesOf(right));
+  });
+
+  it('applies an already-past event at currentFrame instead of dropping it', () => {
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({ type: 'noteOn', frame: 10, note: 69, velocity: 127 });
+    const { left } = renderRange(kernel, 2000, 2048);
+    expect(allZero(left.subarray(0, 1))).toBe(true);
+    let firstNonZero = -1;
+    for (let i = 0; i < left.length; i++) {
+      if (left[i] !== 0) {
+        firstNonZero = i;
+        break;
+      }
+    }
+    expect(firstNonZero).toBeGreaterThanOrEqual(0);
+    expect(firstNonZero).toBeLessThanOrEqual(1);
+    expect(kernel.getVoices()).toHaveLength(1);
+  });
+
+  it('ends in exact zeros after noteOff plus a fast release', () => {
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({ type: 'noteOn', frame: 0, note: 69, velocity: 127 });
+    kernel.handleEvent({ type: 'noteOff', frame: 1024, note: 69 });
+    const { left } = renderRange(kernel, 0, 2048);
+
+    let lastNonZero = -1;
+    for (let i = 0; i < left.length; i++) {
+      if (left[i] !== 0) lastNonZero = i;
+    }
+    expect(lastNonZero).toBeGreaterThanOrEqual(1024);
+    expect(lastNonZero).toBeLessThan(1024 + 200);
+    for (let i = lastNonZero + 1; i < left.length; i++) {
+      expect(Object.is(left[i], 0), `sample ${i} must be exact +0`).toBe(true);
+    }
+  });
+
+  it('produces only finite samples with peak <= 1.5 and RMS > 0.01', () => {
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({ type: 'noteOn', frame: 0, note: 57, velocity: 127 });
+    const frames = 24000;
+    const { left, right } = renderRange(kernel, 0, frames);
+    let peak = 0;
+    let sumSquares = 0;
+    for (let i = 0; i < frames; i++) {
+      expect(Number.isFinite(left[i]), `sample ${i} finite`).toBe(true);
+      const magnitude = Math.abs(left[i]);
+      if (magnitude > peak) peak = magnitude;
+      sumSquares += left[i] * left[i];
+      expect(Object.is(left[i], right[i])).toBe(true);
+    }
+    expect(peak).toBeLessThanOrEqual(1.5);
+    expect(peak).toBeGreaterThan(0);
+    const rms = Math.sqrt(sumSquares / frames);
+    expect(rms).toBeGreaterThan(0.01);
+  });
+
+  it('gives byte-identical Float32Arrays for the same inputs twice', () => {
+    const run = (): Float32Array => {
+      const kernel = makeKernel(sampleRate, activeEffects());
+      kernel.handleEvent({ type: 'noteOn', frame: 0, note: 69, velocity: 110 });
+      kernel.handleEvent({ type: 'noteOff', frame: 2048, note: 69 });
+      return renderRange(kernel, 0, 4096).left;
+    };
+    const first = run();
+    const second = run();
+    expect(bytesOf(first)).toEqual(bytesOf(second));
+  });
+
+  it('places arpeggiator notes on exact step frames (up mode, three held notes)', () => {
+    const arp: ArpPatch = {
+      mode: 'up',
+      octave: 1,
+      gate: 50,
+      tempo: 120,
+      swing: false,
+    };
+    const kernel = makeKernel(sampleRate, silentEffects(), arp);
+    const heldNotes = [60, 64, 67];
+    for (const note of heldNotes) {
+      kernel.handleEvent({ type: 'noteOn', frame: 500, note, velocity: 127 });
+    }
+    const step = sixteenthStepFrames(120, sampleRate);
+    const before = renderRange(kernel, 0, 500).left;
+    expect(allZero(before)).toBe(true);
+    expect(kernel.getVoices()).toHaveLength(0);
+
+    const expectedFrames = [500, 500 + step, 500 + 2 * step];
+    let nextFrame = 500;
+    for (let k = 0; k < heldNotes.length; k++) {
+      const target = expectedFrames[k];
+      if (target > nextFrame) {
+        renderRange(kernel, nextFrame, target - nextFrame);
+        expect(kernel.getVoices()).toHaveLength(0);
+        nextFrame = target;
+      }
+      renderRange(kernel, target, 1);
+      const voices = kernel.getVoices();
+      expect(voices).toHaveLength(1);
+      expect(voices[0].note).toBe(heldNotes[k]);
+      expect(voices[0].startFrame).toBe(target);
+      nextFrame = target + 1;
+    }
+  });
+
+  it('emits sequencer steps on the expected step frames', () => {
+    const steps: SeqStep[] = Array.from({ length: 16 }, () => ({
+      note: null,
+      velocity: 100,
+    }));
+    steps[0] = { note: 60, velocity: 100 };
+    steps[1] = { note: 62, velocity: 90 };
+    steps[2] = { note: null, velocity: 100 };
+    steps[3] = { note: 64, velocity: 100 };
+    const seq: SeqPatch = { bank: 0, steps };
+    const kernel = makeKernel(
+      sampleRate,
+      silentEffects(),
+      offArp(),
+      seq,
+    );
+    const start = 100;
+    kernel.handleEvent({ type: 'transport', frame: start, running: true });
+    const step = sixteenthStepFrames(120, sampleRate);
+    const before = renderRange(kernel, 0, start).left;
+    expect(allZero(before)).toBe(true);
+
+    const expected: { note: number | null; frame: number }[] = [
+      { note: 60, frame: start },
+      { note: 62, frame: start + step },
+      { note: null, frame: start + 2 * step },
+      { note: 64, frame: start + 3 * step },
+    ];
+    let nextFrame = start;
+    for (const item of expected) {
+      if (item.frame > nextFrame) {
+        renderRange(kernel, nextFrame, item.frame - nextFrame);
+        nextFrame = item.frame;
+      }
+      renderRange(kernel, item.frame, 1);
+      nextFrame = item.frame + 1;
+      const voices = kernel.getVoices();
+      if (item.note === null) {
+        expect(voices).toHaveLength(0);
+      } else {
+        expect(voices).toHaveLength(1);
+        expect(voices[0].note).toBe(item.note);
+        expect(voices[0].startFrame).toBe(item.frame);
+      }
+    }
+  });
+
+  it('holds a released note while sustain is down and releases on pedal-up', () => {
+    const kernel = makeKernel(sampleRate);
+    kernel.handleEvent({ type: 'sustain', frame: 0, value: 127 });
+    kernel.handleEvent({ type: 'noteOn', frame: 0, note: 69, velocity: 127 });
+    kernel.handleEvent({ type: 'noteOff', frame: 1000, note: 69 });
+    kernel.handleEvent({ type: 'sustain', frame: 4000, value: 0 });
+
+    const heldFirst = renderRange(kernel, 0, 3000).left;
+    let heldPeak = 0;
+    for (let i = 1500; i < heldFirst.length; i++) {
+      heldPeak = Math.max(heldPeak, Math.abs(heldFirst[i]));
+    }
+    expect(heldPeak).toBeGreaterThan(0.01);
+    let voices = kernel.getVoices();
+    expect(voices).toHaveLength(1);
+    expect(voices[0].state).toBe('sustained');
+
+    const heldSecond = renderRange(kernel, 3000, 1000).left;
+    let laterPeak = 0;
+    for (let i = 0; i < heldSecond.length; i++) {
+      laterPeak = Math.max(laterPeak, Math.abs(heldSecond[i]));
+    }
+    expect(laterPeak).toBeGreaterThan(0.01);
+    expect(kernel.getVoices()[0].state).toBe('sustained');
+
+    renderRange(kernel, 4000, 1);
+    voices = kernel.getVoices();
+    expect(voices).toHaveLength(1);
+    expect(voices[0].state).toBe('releasing');
+
+    const tail = renderRange(kernel, 4001, 2048).left;
+    let lastNonZero = -1;
+    for (let i = 0; i < tail.length; i++) {
+      if (tail[i] !== 0) lastNonZero = i;
+    }
+    expect(lastNonZero).toBeGreaterThanOrEqual(0);
+    expect(lastNonZero).toBeLessThan(200);
+    for (let i = lastNonZero + 1; i < tail.length; i++) {
+      expect(Object.is(tail[i], 0), `tail sample ${i} exact +0`).toBe(true);
+    }
+    expect(kernel.getVoices()).toHaveLength(0);
+  });
+});
+
+const PURE_MODULES = [
+  'types',
+  'algorithms',
+  'patch',
+  'eg',
+  'lfo',
+  'operator',
+  'voice',
+  'allocator',
+  'effects',
+  'arp',
+  'seq',
+  'dsp',
+  'protocol',
+];
+
+const FORBIDDEN = [
+  /\bwindow\b/,
+  /\bdocument\b/,
+  /\bAudioContext\b/,
+  /\bAudioWorkletNode\b/,
+  /\bMath\s*\.\s*random\b/,
+  /\bDate\s*\.\s*now\b/,
+  /\bperformance\s*\.\s*now\b/,
+];
+
+function stripComments(source: string): string {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1');
+}
+
+describe('Pure engine module static scan', () => {
+  it('finds no DOM, Web Audio, wall-clock or Math.random references', () => {
+    const violations: string[] = [];
+    for (const name of PURE_MODULES) {
+      const url = new URL(`./${name}.ts`, import.meta.url);
+      if (!existsSync(url)) continue;
+      const code = stripComments(readFileSync(url, 'utf8'));
+      for (const pattern of FORBIDDEN) {
+        const match = pattern.exec(code);
+        if (match) violations.push(`${name}.ts: ${match[0]}`);
+      }
+    }
+    expect(violations).toEqual([]);
+  });
+
+  it('uses explicit .ts or .tsx extensions on every relative import', () => {
+    const badImports: string[] = [];
+    const importPattern =
+      /(?:from\s+|import\s*\(\s*|import\s+)['"](\.[^'"]*)['"]/g;
+    for (const name of PURE_MODULES) {
+      const url = new URL(`./${name}.ts`, import.meta.url);
+      if (!existsSync(url)) continue;
+      const code = stripComments(readFileSync(url, 'utf8'));
+      let match: RegExpExecArray | null;
+      while ((match = importPattern.exec(code)) !== null) {
+        const target = match[1];
+        if (!target.endsWith('.ts') && !target.endsWith('.tsx')) {
+          badImports.push(`${name}.ts -> ${target}`);
+        }
+      }
+    }
+    expect(badImports).toEqual([]);
+  });
+});

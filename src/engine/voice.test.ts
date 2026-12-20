@@ -49,6 +49,27 @@ function binOf(hz: number): number {
   return Math.round((hz * FRAMES) / SR);
 }
 
+/** Integer bin with the largest Goertzel magnitude over the given samples. */
+function dominantBin(samples: Float32Array): number {
+  const half = Math.floor(samples.length / 2);
+  let bestBin = 1;
+  let bestMagnitude = -1;
+  for (let bin = 1; bin < half; bin++) {
+    const magnitude = goertzelBin(samples, bin);
+    if (magnitude > bestMagnitude) {
+      bestMagnitude = magnitude;
+      bestBin = bin;
+    }
+  }
+  return bestBin;
+}
+
+function rms(samples: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
+  return Math.sqrt(sum / samples.length);
+}
+
 function fastOperatorPatch(base: Patch['operators'][number], ratio: number) {
   return {
     ...base,
@@ -136,6 +157,81 @@ describe('Voice note-off release', () => {
       ).toBe(true);
     }
     expect(voice.active).toBe(false);
+  });
+});
+
+describe('Voice LFO and pitch envelope', () => {
+  it('moves the spectral peak with LFO pitch modulation (PMD)', () => {
+    const basePatch = defaultPatch();
+    const basePeak = dominantBin(renderVoice(basePatch, 69, 127, SR, FRAMES));
+    expect(basePeak).toBe(binOf(440));
+
+    const modPatch = defaultPatch();
+    modPatch.lfo = {
+      ...modPatch.lfo,
+      speed: 0,
+      delay: 0,
+      pmd: 99,
+      amd: 0,
+      waveform: 3,
+      sync: true,
+      keySync: true,
+    };
+    const modPeak = dominantBin(renderVoice(modPatch, 69, 127, SR, FRAMES));
+    const expected = binOf(440 * Math.pow(2, 2 / 12));
+    expect(Math.abs(modPeak - expected)).toBeLessThanOrEqual(1);
+    expect(modPeak).toBeGreaterThan(basePeak + 2);
+  });
+
+  it('applies LFO amplitude modulation (AMD) to the output level', () => {
+    const base = renderVoice(defaultPatch(), 69, 127, SR, FRAMES);
+    const modPatch = defaultPatch();
+    modPatch.lfo = {
+      ...modPatch.lfo,
+      speed: 0,
+      delay: 0,
+      pmd: 0,
+      amd: 99,
+      waveform: 3,
+      sync: true,
+      keySync: true,
+    };
+    const mod = renderVoice(modPatch, 69, 127, SR, FRAMES);
+    const ratio = rms(mod) / rms(base);
+    expect(ratio).toBeGreaterThan(0.4);
+    expect(ratio).toBeLessThan(0.6);
+  });
+
+  it('bends pitch with the pitch envelope and returns to neutral on release', () => {
+    const patch = defaultPatch();
+    patch.operators[5].r4 = 0;
+    patch.pitchEnv = {
+      r1: 99,
+      r2: 99,
+      r3: 99,
+      r4: 99,
+      l1: 99,
+      l2: 99,
+      l3: 99,
+      l4: 50,
+    };
+    const voice = new Voice(patch, 69, 127, SR);
+    const held = voice.render(FRAMES);
+    const heldWindow = held.subarray(256, 2304);
+    const bentBin = dominantBin(heldWindow);
+    const bentSemitones = ((99 - 50) / 50) * 12;
+    const expectedBent = Math.round(
+      ((440 * Math.pow(2, bentSemitones / 12)) * heldWindow.length) / SR,
+    );
+    expect(Math.abs(bentBin - expectedBent)).toBeLessThanOrEqual(1);
+
+    voice.noteOff();
+    const tail = voice.render(FRAMES);
+    const returnedWindow = tail.subarray(2048);
+    const returnedBin = dominantBin(returnedWindow);
+    const expectedBase = Math.round((440 * returnedWindow.length) / SR);
+    expect(Math.abs(returnedBin - expectedBase)).toBeLessThanOrEqual(1);
+    expect(returnedBin).toBeLessThan(bentBin - 10);
   });
 });
 

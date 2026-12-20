@@ -5,10 +5,17 @@
 
 import { ALGORITHM_TABLE, carriersOf, feedbackOp } from './algorithms.ts';
 import { Eg } from './eg.ts';
-import { Operator } from './operator.ts';
+import { Lfo } from './lfo.ts';
+import { Operator, midiNoteToHz } from './operator.ts';
 import type { Patch } from './types.ts';
 
 const MAX_OPERATORS = 6;
+/** Pitch envelope span in semitones from neutral (level 50) to level 99. */
+const PITCH_ENV_RANGE_SEMITONES = 12;
+/** LFO pitch modulation span in semitones at PMD 99 and LFO value +1. */
+const LFO_PITCH_RANGE_SEMITONES = 2;
+/** LFO amplitude modulation depth at AMD 99 and LFO value +1. */
+const LFO_AMP_DEPTH = 0.5;
 
 function clampInt(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
@@ -44,6 +51,11 @@ export class Voice {
   private readonly egs: Eg[];
   private readonly enabled: boolean[];
   private readonly ampScale: number[];
+  private readonly ratioOps: boolean[];
+  private readonly baseHz: number;
+  private readonly pitchEnv: Eg | null;
+  private readonly lfo: Lfo | null;
+  private pitchFactor = 1;
   private released = false;
   private done = false;
 
@@ -61,10 +73,12 @@ export class Voice {
     const fbOp = feedbackOp(algo);
     const transposed = note + clampInt(patch.transpose, -24, 24);
 
+    this.baseHz = midiNoteToHz(transposed);
     this.operators = [];
     this.egs = [];
     this.enabled = [];
     this.ampScale = [];
+    this.ratioOps = [];
     for (let k = 0; k < MAX_OPERATORS; k++) {
       const opPatch = patch.operators[k];
       const op = new Operator(
@@ -74,6 +88,7 @@ export class Voice {
       );
       op.setNote(transposed);
       this.operators.push(op);
+      this.ratioOps.push(opPatch.mode !== 'fixed');
 
       const rates: [number, number, number, number] = [
         scaledEgRate(opPatch.r1, opPatch.krs, note),
@@ -94,6 +109,29 @@ export class Voice {
       this.enabled.push(((patch.opEnableMask >> k) & 1) === 1);
       this.ampScale.push(velocityScale(velocity, opPatch.velSens));
     }
+
+    const pe = patch.pitchEnv;
+    const neutralPitchEnv =
+      pe.l1 === 50 && pe.l2 === 50 && pe.l3 === 50 && pe.l4 === 50;
+    if (neutralPitchEnv) {
+      this.pitchEnv = null;
+    } else {
+      this.pitchEnv = new Eg(
+        [pe.r1, pe.r2, pe.r3, pe.r4],
+        [pe.l1, pe.l2, pe.l3, pe.l4],
+        sampleRate,
+        { releaseTarget: 50 },
+      );
+      this.pitchEnv.noteOn();
+    }
+
+    const lfoPatch = patch.lfo;
+    if (lfoPatch.pmd > 0 || lfoPatch.amd > 0) {
+      this.lfo = new Lfo(lfoPatch, sampleRate);
+      this.lfo.noteOn();
+    } else {
+      this.lfo = null;
+    }
   }
 
   /** Trigger the release stage of every operator envelope. */
@@ -103,6 +141,7 @@ export class Voice {
     for (let k = 0; k < MAX_OPERATORS; k++) {
       this.egs[k].noteOff();
     }
+    this.pitchEnv?.noteOff();
   }
 
   /** True while any operator envelope is still running or releasing. */
@@ -122,6 +161,27 @@ export class Voice {
    */
   nextSample(): number {
     if (!this.active) return 0;
+
+    let pitchSemitones = 0;
+    if (this.pitchEnv !== null && !this.pitchEnv.finished) {
+      const level = this.pitchEnv.nextSample() * 99;
+      pitchSemitones += ((level - 50) / 50) * PITCH_ENV_RANGE_SEMITONES;
+    }
+    let ampMod = 0;
+    if (this.lfo !== null) {
+      this.lfo.nextSample();
+      pitchSemitones += this.lfo.pitchModulation * LFO_PITCH_RANGE_SEMITONES;
+      ampMod = this.lfo.ampModulation;
+    }
+    const factor = pitchSemitones === 0 ? 1 : Math.pow(2, pitchSemitones / 12);
+    if (factor !== this.pitchFactor) {
+      this.pitchFactor = factor;
+      const hz = this.baseHz * factor;
+      for (let k = 0; k < MAX_OPERATORS; k++) {
+        if (this.ratioOps[k]) this.operators[k].setBaseHz(hz);
+      }
+    }
+    const ampFactor = 1 - LFO_AMP_DEPTH * ampMod;
 
     let bus1 = 0;
     let bus2 = 0;
@@ -154,7 +214,7 @@ export class Voice {
       let sample = 0;
       if (level > 0) {
         const raw = this.operators[k].nextSample(mod);
-        sample = raw * level * this.ampScale[k];
+        sample = raw * level * this.ampScale[k] * ampFactor;
         if (sample === 0) sample = 0;
       }
 
